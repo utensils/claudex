@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -19,7 +26,7 @@ jobs:
           bun-version: latest
       - name: Install docs dependencies
         working-directory: website
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Check docs formatting
         working-directory: website
         run: bun run fmt:check
@@ -87,7 +94,10 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check release contract
-        run: scripts/release/check-release-contract.sh
+        run: |
+          scripts/release/check-release-contract.sh
+          scripts/release/sync-release-pr.sh
+          git diff --exit-code
       - run: cargo package -p scriber --locked
       # `scriber-cli` depends on the same-version `scriber` library crate.
       # Before release, that exact library version is not on crates.io yet, so

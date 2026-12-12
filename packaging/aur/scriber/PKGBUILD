@@ -4,7 +4,7 @@
 pkgname=scriber
 pkgver=0.11.0
 pkgrel=1
-pkgdesc="Query, search, and analyze Claude Code sessions from the command line (built from source)"
+pkgdesc="Query, search, and analyze coding agent sessions across 21 harnesses (built from source)"
 arch=('x86_64' 'aarch64')
 url="https://github.com/utensils/scriber"
 license=('MIT')

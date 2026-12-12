@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install scriber — query, search, and analyze Claude Code sessions
+# Install scriber — query, search, and analyze coding agent sessions across 21 harnesses
 # https://github.com/utensils/scriber
 #
 # Usage:

@@ -1,5 +1,5 @@
 pkgbase = scriber-git
-	pkgdesc = Query, search, and analyze Claude Code sessions from the command line (built from main)
+	pkgdesc = Query, search, and analyze coding agent sessions across 21 harnesses (built from main)
 	pkgver = 0.4.0.r0.g0000000
 	pkgrel = 1
 	url = https://github.com/utensils/scriber
