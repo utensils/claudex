@@ -28,6 +28,11 @@ Run `scriber skills generate` first if you want to review the files before they
 go live — it writes a copy to `./scriber-skills/`. See the
 [`skills` command](/commands/skills) for every target and flag.
 
+Upgrading from `claudex`? `scriber skills install` automatically removes legacy
+`claudex` skill directories (and replaces any `<!-- claudex:start -->` block in
+`AGENTS.md`) for the target harnesses you install so agents never load both
+skills side by side.
+
 ### Manual install
 
 If you'd rather not run scriber, fetch the committed skill directly:

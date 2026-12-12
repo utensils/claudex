@@ -37,6 +37,14 @@ struct Artifact {
     content: Content,
 }
 
+/// A legacy `claudex` skill or plugin path to clean up on `install`.
+enum LegacyCleanup {
+    /// Legacy `<base>/skills/claudex` directory containing `SKILL.md`.
+    SkillDir(PathBuf),
+    /// Legacy `<bundle_base>/claudex` Claude Code plugin directory.
+    PluginDir(PathBuf),
+}
+
 enum Content {
     /// A text file written verbatim (honors `--force` for overwrites).
     Text(String),
@@ -56,8 +64,12 @@ pub fn execute(command: SkillCommand, root: &clap::Command) -> Result<()> {
     let command_list = templates::command_list(root);
 
     let mut artifacts = Vec::new();
-    for target in targets {
-        artifacts.extend(plan_target(target, mode, &args, &command_list)?);
+    let mut legacy_cleanups = Vec::new();
+    for target in &targets {
+        artifacts.extend(plan_target(*target, mode, &args, &command_list)?);
+        if mode == Mode::Install {
+            legacy_cleanups.extend(plan_legacy_cleanup(*target, &args)?);
+        }
     }
 
     let mut written = Vec::new();
@@ -66,7 +78,17 @@ pub fn execute(command: SkillCommand, root: &clap::Command) -> Result<()> {
         written.push(artifact.path.display().to_string());
     }
 
-    render_summary(args.json, mode, &written);
+    let mut removed = Vec::new();
+    for cleanup in &legacy_cleanups {
+        if let Some(path) = apply_legacy_cleanup(cleanup)? {
+            let rendered = path.display().to_string();
+            if !removed.contains(&rendered) {
+                removed.push(rendered);
+            }
+        }
+    }
+
+    render_summary(args.json, mode, &written, &removed);
     Ok(())
 }
 
@@ -191,6 +213,158 @@ fn plan_target(
     }
 }
 
+/// Plan legacy `claudex` skill/plugin paths to remove after installing `scriber`.
+fn plan_legacy_cleanup(target: SkillTarget, args: &SkillArgs) -> Result<Vec<LegacyCleanup>> {
+    match target {
+        SkillTarget::ClaudeCode => {
+            let base = base_dir(Mode::Install, args, ".claude", ".claude")?;
+            Ok(vec![LegacyCleanup::SkillDir(
+                base.join("skills").join("claudex"),
+            )])
+        }
+        SkillTarget::Agents => {
+            let base = base_dir(Mode::Install, args, ".agents", ".agents")?;
+            let mut dirs = vec![LegacyCleanup::SkillDir(base.join("skills").join("claudex"))];
+            if args.global {
+                let codex = base_dir(Mode::Install, args, ".codex", ".codex")?;
+                dirs.push(LegacyCleanup::SkillDir(
+                    codex.join("skills").join("claudex"),
+                ));
+            }
+            Ok(dirs)
+        }
+        SkillTarget::Antigravity => {
+            let base = base_dir(Mode::Install, args, ".gemini", ".gemini")?;
+            Ok(vec![LegacyCleanup::SkillDir(
+                base.join("skills").join("claudex"),
+            )])
+        }
+        SkillTarget::OpenCode => {
+            let base = base_dir(Mode::Install, args, ".opencode", ".config/opencode")?;
+            Ok(vec![LegacyCleanup::SkillDir(
+                base.join("skills").join("claudex"),
+            )])
+        }
+        SkillTarget::Copilot => {
+            let base = base_dir(Mode::Install, args, ".github", ".copilot")?;
+            Ok(vec![LegacyCleanup::SkillDir(
+                base.join("skills").join("claudex"),
+            )])
+        }
+        SkillTarget::Cursor => {
+            let base = base_dir(Mode::Install, args, ".cursor", ".cursor")?;
+            Ok(vec![LegacyCleanup::SkillDir(
+                base.join("skills").join("claudex"),
+            )])
+        }
+        SkillTarget::Omp => {
+            let base = base_dir(Mode::Install, args, ".omp/agent", ".omp/agent")?;
+            Ok(vec![LegacyCleanup::SkillDir(
+                base.join("skills").join("claudex"),
+            )])
+        }
+        SkillTarget::Pi => {
+            let base = base_dir(Mode::Install, args, ".pi", ".pi/agent")?;
+            let mut dirs = vec![LegacyCleanup::SkillDir(base.join("skills").join("claudex"))];
+            // Early `claudex skills install --global --target pi` wrote to `~/.pi/skills/claudex`.
+            if args.global {
+                let legacy_pi = base_dir(Mode::Install, args, ".pi", ".pi")?;
+                dirs.push(LegacyCleanup::SkillDir(
+                    legacy_pi.join("skills").join("claudex"),
+                ));
+            }
+            Ok(dirs)
+        }
+        SkillTarget::OpenClaw => {
+            let base = openclaw_base_dir(Mode::Install, args)?;
+            Ok(vec![LegacyCleanup::SkillDir(
+                base.join("skills").join("claudex"),
+            )])
+        }
+        SkillTarget::Plugin => {
+            let base = bundle_base(Mode::Install, args).join("claudex");
+            Ok(vec![LegacyCleanup::PluginDir(base)])
+        }
+        // `splice_agents` already replaces legacy `<!-- claudex:start -->` blocks in place.
+        SkillTarget::AgentsMd => Ok(Vec::new()),
+        SkillTarget::All => unreachable!("expand_targets removes All"),
+    }
+}
+
+/// Remove a legacy `claudex` skill or plugin installation if present, without
+/// deleting unrelated user files.
+fn apply_legacy_cleanup(cleanup: &LegacyCleanup) -> Result<Option<PathBuf>> {
+    match cleanup {
+        LegacyCleanup::SkillDir(dir) => cleanup_legacy_skill_dir(dir),
+        LegacyCleanup::PluginDir(dir) => cleanup_legacy_plugin_dir(dir),
+    }
+}
+
+fn cleanup_legacy_skill_dir(dir: &Path) -> Result<Option<PathBuf>> {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return Ok(None);
+    };
+    if meta.file_type().is_symlink() {
+        fs::remove_file(dir)
+            .with_context(|| format!("could not remove legacy skill symlink {}", dir.display()))?;
+        return Ok(Some(dir.to_path_buf()));
+    }
+    if !meta.is_dir() {
+        return Ok(None);
+    }
+
+    let skill_md = dir.join("SKILL.md");
+    if fs::symlink_metadata(&skill_md).is_err() {
+        return Ok(None);
+    }
+
+    fs::remove_file(&skill_md)
+        .with_context(|| format!("could not remove legacy skill {}", skill_md.display()))?;
+    if fs::remove_dir(dir).is_ok() {
+        Ok(Some(dir.to_path_buf()))
+    } else {
+        Ok(Some(skill_md))
+    }
+}
+
+fn cleanup_legacy_plugin_dir(dir: &Path) -> Result<Option<PathBuf>> {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return Ok(None);
+    };
+    if !meta.is_dir() {
+        return Ok(None);
+    }
+
+    let manifest = dir.join(".claude-plugin").join("plugin.json");
+    let skill_md = dir.join("skills").join("claudex").join("SKILL.md");
+    let mut last_removed = None;
+
+    for file in [&manifest, &skill_md] {
+        if fs::symlink_metadata(file).is_ok() {
+            fs::remove_file(file).with_context(|| {
+                format!("could not remove legacy plugin file {}", file.display())
+            })?;
+            last_removed = Some(file.to_path_buf());
+        }
+    }
+    let Some(fallback_path) = last_removed else {
+        return Ok(None);
+    };
+
+    for sub in [
+        dir.join("skills").join("claudex"),
+        dir.join("skills"),
+        dir.join(".claude-plugin"),
+    ] {
+        let _ = fs::remove_dir(sub);
+    }
+    if fs::remove_dir(dir).is_ok() {
+        Ok(Some(dir.to_path_buf()))
+    } else {
+        Ok(Some(fallback_path))
+    }
+}
+
 /// Directory that contains a target's `skills/` (or holds `AGENTS.md`).
 fn base_dir(
     mode: Mode,
@@ -305,31 +479,72 @@ const LEGACY_AGENTS_END: &str = "<!-- claudex:end -->";
 fn splice_agents(path: &Path, block: &str) -> Result<()> {
     let existing = fs::read_to_string(path).unwrap_or_default();
 
-    let markers = [
-        (templates::AGENTS_START, templates::AGENTS_END),
-        (LEGACY_AGENTS_START, LEGACY_AGENTS_END),
-    ];
-    let existing_span = markers.into_iter().find_map(|(start_m, end_m)| {
-        let start = existing.find(start_m)?;
-        let end = existing.find(end_m)?;
-        (end > start).then_some((start, end + end_m.len()))
-    });
+    let scriber_span = find_marked_span(&existing, templates::AGENTS_START, templates::AGENTS_END);
+    let legacy_span = find_marked_span(&existing, LEGACY_AGENTS_START, LEGACY_AGENTS_END);
 
-    let updated = match existing_span {
-        Some((start, end)) => format!("{}{}{}", &existing[..start], block, &existing[end..]),
-        None if existing.trim().is_empty() => format!("{block}\n"),
-        None => format!("{}\n\n{block}\n", existing.trim_end()),
+    let updated = match (scriber_span, legacy_span) {
+        (Some((start, end)), None) | (None, Some((start, end))) => {
+            format!("{}{}{}", &existing[..start], block, &existing[end..])
+        }
+        (Some((s_start, s_end)), Some((l_start, l_end))) => {
+            // Replace the scriber block and strip any leftover legacy claudex block.
+            let mut text = if s_start > l_start {
+                let without_scriber =
+                    format!("{}{}{}", &existing[..s_start], block, &existing[s_end..]);
+                strip_span(&without_scriber, l_start, l_end)
+            } else {
+                let without_legacy = strip_span(&existing, l_start, l_end);
+                let (ns, ne) = find_marked_span(
+                    &without_legacy,
+                    templates::AGENTS_START,
+                    templates::AGENTS_END,
+                )
+                .unwrap_or((s_start, s_end));
+                format!(
+                    "{}{}{}",
+                    &without_legacy[..ns],
+                    block,
+                    &without_legacy[ne..]
+                )
+            };
+            if !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text
+        }
+        (None, None) if existing.trim().is_empty() => format!("{block}\n"),
+        (None, None) => format!("{}\n\n{block}\n", existing.trim_end()),
     };
 
     fs::write(path, updated).with_context(|| format!("could not write {}", path.display()))
 }
 
-fn render_summary(json: bool, mode: Mode, written: &[String]) {
+fn find_marked_span(text: &str, start_marker: &str, end_marker: &str) -> Option<(usize, usize)> {
+    let start = text.find(start_marker)?;
+    let end = text[start..].find(end_marker)? + start;
+    (end > start).then_some((start, end + end_marker.len()))
+}
+
+fn strip_span(text: &str, start: usize, end: usize) -> String {
+    let before = text[..start].trim_end();
+    let after = text[end..].trim_start();
+    match (before.is_empty(), after.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => after.to_string(),
+        (false, true) => format!("{before}\n"),
+        (false, false) => format!("{before}\n\n{after}"),
+    }
+}
+
+fn render_summary(json: bool, mode: Mode, written: &[String], removed: &[String]) {
     // `generate` writes a review copy; nudge the user toward activating it.
     let hint = (mode == Mode::Generate).then(install_hint);
 
     if json {
         let mut payload = json!({ "mode": mode.label(), "written": written });
+        if !removed.is_empty() {
+            payload["removed"] = json!(removed);
+        }
         if let Some(hint) = &hint {
             payload["hint"] = Value::String(hint.clone());
         }
@@ -343,6 +558,13 @@ fn render_summary(json: bool, mode: Mode, written: &[String]) {
     println!("Wrote {} file(s) ({}):", written.len(), mode.label());
     for path in written {
         println!("  {path}");
+    }
+    if !removed.is_empty() {
+        println!();
+        println!("Removed {} legacy claudex skill path(s):", removed.len());
+        for path in removed {
+            println!("  {path}");
+        }
     }
     if let Some(hint) = &hint {
         println!();

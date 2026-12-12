@@ -3280,6 +3280,134 @@ fn sync_rebuild_rejects_provider_filter_and_prune() {
 }
 
 #[test]
+fn skills_install_global_replaces_legacy_claudex_skills() {
+    let home = fixture_home();
+    let root = home.path();
+
+    // Seed legacy claudex skill directories (including pre-v0.17 `~/.pi/skills/claudex`
+    // and `~/.codex/skills/claudex`) plus a legacy AGENTS.md block.
+    let legacy_dirs = [
+        ".claude/skills/claudex",
+        ".agents/skills/claudex",
+        ".codex/skills/claudex",
+        ".gemini/skills/claudex",
+        ".pi/skills/claudex",
+        ".pi/agent/skills/claudex",
+        ".openclaw/skills/claudex",
+    ];
+    for rel in legacy_dirs {
+        let dir = root.join(rel);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), "---\nname: claudex\n---\nold").unwrap();
+    }
+    let agents_md = root.join(".codex/AGENTS.md");
+    fs::create_dir_all(agents_md.parent().unwrap()).unwrap();
+    fs::write(
+        &agents_md,
+        "# Team Notes\n\n<!-- claudex:start -->\nold block\n<!-- claudex:end -->\n",
+    )
+    .unwrap();
+
+    // `generate` must never remove legacy skills.
+    let gen_out = run(
+        root,
+        &[
+            "skills",
+            "generate",
+            "--target",
+            "claude-code",
+            "--dir",
+            root.to_str().unwrap(),
+        ],
+    );
+    assert!(gen_out.status.success(), "stderr: {}", stderr_of(&gen_out));
+    assert!(root.join(".claude/skills/claudex/SKILL.md").is_file());
+
+    // `install --global --target all --force --json` writes scriber skills and cleans up legacy ones.
+    let out = run(
+        root,
+        &[
+            "skills", "install", "--global", "--target", "all", "--force", "--json",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+
+    let val = json_of(&out);
+    assert_eq!(val["mode"], "install");
+    let removed = val["removed"]
+        .as_array()
+        .expect("removed array should list cleaned legacy claudex skills");
+    assert_eq!(removed.len(), legacy_dirs.len());
+
+    for rel in legacy_dirs {
+        assert!(
+            !root.join(rel).exists(),
+            "legacy skill directory should have been removed: {rel}"
+        );
+    }
+
+    // New scriber skills are present and AGENTS.md replaced the legacy block cleanly.
+    for rel in [
+        ".claude/skills/scriber/SKILL.md",
+        ".agents/skills/scriber/SKILL.md",
+        ".gemini/skills/scriber/SKILL.md",
+        ".pi/agent/skills/scriber/SKILL.md",
+        ".openclaw/skills/scriber/SKILL.md",
+    ] {
+        assert!(root.join(rel).is_file(), "expected scriber skill at {rel}");
+    }
+    let agents_body = fs::read_to_string(&agents_md).unwrap();
+    assert!(agents_body.contains("# Team Notes"));
+    assert!(agents_body.contains("<!-- scriber:start -->"));
+    assert!(!agents_body.contains("<!-- claudex:start -->"));
+}
+
+#[test]
+fn skills_install_preserves_unrelated_files_in_legacy_claudex_dir_and_cleans_plugin() {
+    let home = fixture_home();
+    let project = TempDir::new().unwrap();
+
+    // Legacy skill dir containing both SKILL.md and a user-created note.
+    let legacy_skill = project.path().join(".claude/skills/claudex");
+    fs::create_dir_all(&legacy_skill).unwrap();
+    fs::write(legacy_skill.join("SKILL.md"), "old skill").unwrap();
+    fs::write(legacy_skill.join("custom-notes.txt"), "keep me").unwrap();
+
+    // Legacy plugin bundle.
+    let legacy_plugin = project.path().join("claudex");
+    fs::create_dir_all(legacy_plugin.join(".claude-plugin")).unwrap();
+    fs::create_dir_all(legacy_plugin.join("skills/claudex")).unwrap();
+    fs::write(legacy_plugin.join(".claude-plugin/plugin.json"), "{}").unwrap();
+    fs::write(legacy_plugin.join("skills/claudex/SKILL.md"), "old plugin").unwrap();
+
+    let out = run(
+        home.path(),
+        &[
+            "skills",
+            "install",
+            "--target",
+            "claude-code,plugin",
+            "--dir",
+            project.path().to_str().unwrap(),
+            "--json",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+
+    // Legacy SKILL.md removed, custom user file preserved.
+    assert!(!legacy_skill.join("SKILL.md").exists());
+    assert!(legacy_skill.join("custom-notes.txt").is_file());
+    // Empty legacy plugin directory removed completely.
+    assert!(!legacy_plugin.exists());
+    assert!(
+        project
+            .path()
+            .join("scriber/.claude-plugin/plugin.json")
+            .is_file()
+    );
+}
+
+#[test]
 fn show_no_index_rejects_provider_and_messages_flags() {
     let home = fixture_home();
     let bad_provider = run(
