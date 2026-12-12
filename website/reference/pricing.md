@@ -4,7 +4,7 @@ All costs in scriber are **approximate**. They come from published per-model
 pricing tiers applied to the token-usage blocks recorded in each session — or,
 for providers that report their own cost, from that figure directly.
 
-Anthropic, OpenAI, Google, and xAI text-token rates last verified November 18, 2026. These
+Anthropic, OpenAI, Google, and xAI text-token rates last verified November 18, 2026 (GPT-6.3 Astra and Astra Healthcare verified December 12, 2026). These
 are API-equivalent list-price estimates, not ChatGPT or Claude subscription
 charges.
 
@@ -62,42 +62,43 @@ The GPT-5.6 rates and cache policy come from OpenAI's
 and [pricing table](https://developers.openai.com/api/docs/pricing). The Sol
 rate is promotional through November 30, 2026; review it after that date.
 
-| Model match                                       | Input         | Output         | Cache write    | Cache read    |
-| ------------------------------------------------- | ------------- | -------------- | -------------- | ------------- |
-| `gpt-6.2-astra`, `gpt-6.2-astra-law`              | $8.00 / MTok  | $40.00 / MTok  | $10.00 / MTok  | $0.40 / MTok  |
-| `gpt-6.2-sol`                                     | $2.00 / MTok  | $10.00 / MTok  | $2.50 / MTok   | $0.10 / MTok  |
-| `gpt-6-cyber`                                     | $20.00 / MTok | $100.00 / MTok | $25.00 / MTok  | $2.00 / MTok  |
-| `gpt-6-astra`                                     | $10.00 / MTok | $50.00 / MTok  | $12.50 / MTok  | $1.00 / MTok  |
-| `gpt-6-astra-law`                                 | $10.00 / MTok | $50.00 / MTok  | $10.00 / MTok  | $1.00 / MTok  |
-| `gpt-6-rosalind`                                  | $10.00 / MTok | $50.00 / MTok  | $12.50 / MTok  | $1.00 / MTok  |
-| `gpt-6.1-sol`                                     | $2.00 / MTok  | $10.00 / MTok  | $2.50 / MTok   | $0.10 / MTok  |
-| `gpt-6-sol`                                       | $2.00 / MTok  | $10.00 / MTok  | $2.50 / MTok   | $0.20 / MTok  |
-| `gpt-6.1-terra`                                   | $1.00 / MTok  | $5.00 / MTok   | $1.25 / MTok   | $0.05 / MTok  |
-| `gpt-6-luna`                                      | $0.10 / MTok  | $0.50 / MTok   | $0.125 / MTok  | $0.01 / MTok  |
-| `gpt-5.6-sol`, `gpt-5.6` alias                    | $4.00 / MTok  | $20.00 / MTok  | $5.00 / MTok   | $0.40 / MTok  |
-| `gpt-5.6-terra`                                   | $2.00 / MTok  | $12.00 / MTok  | $2.50 / MTok   | $0.20 / MTok  |
-| `gpt-5.6-luna`                                    | $0.20 / MTok  | $1.20 / MTok   | $0.25 / MTok   | $0.02 / MTok  |
-| `gpt-daybreak-blue-latest`                        | $4.00 / MTok  | $20.00 / MTok  | $5.00 / MTok   | $0.40 / MTok  |
-| `gpt-rosalind-research`, `gpt-rosalind-discovery` | $5.00 / MTok  | $25.00 / MTok  | $5.00 / MTok   | $0.50 / MTok  |
-| `gpt-5.6-cyber`                                   | $12.50 / MTok | $75.00 / MTok  | $15.625 / MTok | $1.25 / MTok  |
-| `gpt-5.5-pro`, `gpt-5.4-pro`                      | $30.00 / MTok | $180.00 / MTok | $30.00 / MTok  | $30.00 / MTok |
-| `gpt-5-pro`                                       | $15.00 / MTok | $120.00 / MTok | $15.00 / MTok  | $15.00 / MTok |
-| `gpt-5.5`                                         | $5.00 / MTok  | $30.00 / MTok  | $5.00 / MTok   | $0.50 / MTok  |
-| `gpt-5.4`                                         | $2.50 / MTok  | $15.00 / MTok  | $2.50 / MTok   | $0.25 / MTok  |
-| `gpt-5.4-mini`                                    | $0.75 / MTok  | $4.50 / MTok   | $0.75 / MTok   | $0.075 / MTok |
-| `gpt-5.4-nano`                                    | $0.20 / MTok  | $1.25 / MTok   | $0.20 / MTok   | $0.02 / MTok  |
-| `gpt-5.3-codex`, `gpt-5.2-codex`, `gpt-5.2`       | $1.75 / MTok  | $14.00 / MTok  | $1.75 / MTok   | $0.175 / MTok |
-| `gpt-5` (base / other `gpt-5*`)                   | $1.25 / MTok  | $10.00 / MTok  | $1.25 / MTok   | $0.125 / MTok |
-| `gpt-4.1`                                         | $2.00 / MTok  | $8.00 / MTok   | $2.00 / MTok   | $0.50 / MTok  |
-| `gpt-4.1-mini`                                    | $0.40 / MTok  | $1.60 / MTok   | $0.40 / MTok   | $0.10 / MTok  |
-| `gpt-4.1-nano`                                    | $0.10 / MTok  | $0.40 / MTok   | $0.10 / MTok   | $0.025 / MTok |
-| `gpt-4.5-preview`                                 | $75.00 / MTok | $150.00 / MTok | $75.00 / MTok  | $37.50 / MTok |
-| `gpt-4o-mini`                                     | $0.15 / MTok  | $0.60 / MTok   | $0.15 / MTok   | $0.075 / MTok |
-| `gpt-4o-2024-05-13`                               | $5.00 / MTok  | $15.00 / MTok  | $5.00 / MTok   | $5.00 / MTok  |
-| `gpt-4-turbo`, `gpt-4-1106`, `gpt-4-0125`         | $10.00 / MTok | $30.00 / MTok  | $10.00 / MTok  | $10.00 / MTok |
-| `gpt-4-32k`                                       | $60.00 / MTok | $120.00 / MTok | $60.00 / MTok  | $60.00 / MTok |
-| `gpt-4` (classic 8k / 0613)                       | $30.00 / MTok | $60.00 / MTok  | $30.00 / MTok  | $30.00 / MTok |
-| `gpt-4o` (base / other `gpt-4*`)                  | $2.50 / MTok  | $10.00 / MTok  | $2.50 / MTok   | $1.25 / MTok  |
+| Model match                                                      | Input         | Output         | Cache write    | Cache read    |
+| ---------------------------------------------------------------- | ------------- | -------------- | -------------- | ------------- |
+| `gpt-6.3-astra`, `gpt-6.3-astra-healthcare`                      | $8.00 / MTok  | $40.00 / MTok  | $10.00 / MTok  | $0.40 / MTok  |
+| `gpt-6.2-astra`, `gpt-6.2-astra-law`, `gpt-6.2-astra-healthcare` | $8.00 / MTok  | $40.00 / MTok  | $10.00 / MTok  | $0.40 / MTok  |
+| `gpt-6.2-sol`                                                    | $2.00 / MTok  | $10.00 / MTok  | $2.50 / MTok   | $0.10 / MTok  |
+| `gpt-6-cyber`                                                    | $20.00 / MTok | $100.00 / MTok | $25.00 / MTok  | $2.00 / MTok  |
+| `gpt-6-astra`                                                    | $10.00 / MTok | $50.00 / MTok  | $12.50 / MTok  | $1.00 / MTok  |
+| `gpt-6-astra-law`                                                | $10.00 / MTok | $50.00 / MTok  | $10.00 / MTok  | $1.00 / MTok  |
+| `gpt-6-rosalind`                                                 | $10.00 / MTok | $50.00 / MTok  | $12.50 / MTok  | $1.00 / MTok  |
+| `gpt-6.1-sol`                                                    | $2.00 / MTok  | $10.00 / MTok  | $2.50 / MTok   | $0.10 / MTok  |
+| `gpt-6-sol`                                                      | $2.00 / MTok  | $10.00 / MTok  | $2.50 / MTok   | $0.20 / MTok  |
+| `gpt-6.1-terra`                                                  | $1.00 / MTok  | $5.00 / MTok   | $1.25 / MTok   | $0.05 / MTok  |
+| `gpt-6-luna`                                                     | $0.10 / MTok  | $0.50 / MTok   | $0.125 / MTok  | $0.01 / MTok  |
+| `gpt-5.6-sol`, `gpt-5.6` alias                                   | $4.00 / MTok  | $20.00 / MTok  | $5.00 / MTok   | $0.40 / MTok  |
+| `gpt-5.6-terra`                                                  | $2.00 / MTok  | $12.00 / MTok  | $2.50 / MTok   | $0.20 / MTok  |
+| `gpt-5.6-luna`                                                   | $0.20 / MTok  | $1.20 / MTok   | $0.25 / MTok   | $0.02 / MTok  |
+| `gpt-daybreak-blue-latest`                                       | $4.00 / MTok  | $20.00 / MTok  | $5.00 / MTok   | $0.40 / MTok  |
+| `gpt-rosalind-research`, `gpt-rosalind-discovery`                | $5.00 / MTok  | $25.00 / MTok  | $5.00 / MTok   | $0.50 / MTok  |
+| `gpt-5.6-cyber`                                                  | $12.50 / MTok | $75.00 / MTok  | $15.625 / MTok | $1.25 / MTok  |
+| `gpt-5.5-pro`, `gpt-5.4-pro`                                     | $30.00 / MTok | $180.00 / MTok | $30.00 / MTok  | $30.00 / MTok |
+| `gpt-5-pro`                                                      | $15.00 / MTok | $120.00 / MTok | $15.00 / MTok  | $15.00 / MTok |
+| `gpt-5.5`                                                        | $5.00 / MTok  | $30.00 / MTok  | $5.00 / MTok   | $0.50 / MTok  |
+| `gpt-5.4`                                                        | $2.50 / MTok  | $15.00 / MTok  | $2.50 / MTok   | $0.25 / MTok  |
+| `gpt-5.4-mini`                                                   | $0.75 / MTok  | $4.50 / MTok   | $0.75 / MTok   | $0.075 / MTok |
+| `gpt-5.4-nano`                                                   | $0.20 / MTok  | $1.25 / MTok   | $0.20 / MTok   | $0.02 / MTok  |
+| `gpt-5.3-codex`, `gpt-5.2-codex`, `gpt-5.2`                      | $1.75 / MTok  | $14.00 / MTok  | $1.75 / MTok   | $0.175 / MTok |
+| `gpt-5` (base / other `gpt-5*`)                                  | $1.25 / MTok  | $10.00 / MTok  | $1.25 / MTok   | $0.125 / MTok |
+| `gpt-4.1`                                                        | $2.00 / MTok  | $8.00 / MTok   | $2.00 / MTok   | $0.50 / MTok  |
+| `gpt-4.1-mini`                                                   | $0.40 / MTok  | $1.60 / MTok   | $0.40 / MTok   | $0.10 / MTok  |
+| `gpt-4.1-nano`                                                   | $0.10 / MTok  | $0.40 / MTok   | $0.10 / MTok   | $0.025 / MTok |
+| `gpt-4.5-preview`                                                | $75.00 / MTok | $150.00 / MTok | $75.00 / MTok  | $37.50 / MTok |
+| `gpt-4o-mini`                                                    | $0.15 / MTok  | $0.60 / MTok   | $0.15 / MTok   | $0.075 / MTok |
+| `gpt-4o-2024-05-13`                                              | $5.00 / MTok  | $15.00 / MTok  | $5.00 / MTok   | $5.00 / MTok  |
+| `gpt-4-turbo`, `gpt-4-1106`, `gpt-4-0125`                        | $10.00 / MTok | $30.00 / MTok  | $10.00 / MTok  | $10.00 / MTok |
+| `gpt-4-32k`                                                      | $60.00 / MTok | $120.00 / MTok | $60.00 / MTok  | $60.00 / MTok |
+| `gpt-4` (classic 8k / 0613)                                      | $30.00 / MTok | $60.00 / MTok  | $30.00 / MTok  | $30.00 / MTok |
+| `gpt-4o` (base / other `gpt-4*`)                                 | $2.50 / MTok  | $10.00 / MTok  | $2.50 / MTok   | $1.25 / MTok  |
 
 Additional Standard text tiers from the same official rate card:
 
@@ -120,13 +121,13 @@ estimated at ordinary input price. Models without prompt caching also use
 ordinary input price for any cached tokens reported by a transcript.
 Dated `o1`/`o3`/`o4-mini` snapshots use their base model's card.
 
-GPT-6.1 and GPT-6.2 cache reads cost 5% of input; GPT-6 Sol, Astra, Cyber,
+GPT-6.1, GPT-6.2, and GPT-6.3 cache reads cost 5% of input; GPT-6 Sol, Astra, Cyber,
 and Rosalind retain 10%. See the [GPT-6.1 Sol](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
 and [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
 model cards. GPT-6 Astra for Law publishes no separate cache-write fee, so its
 recorded cache creation is estimated at ordinary input price. The GPT-6
-Rosalind and GPT-6 / GPT-6.2 Astra for Law rates are promotional at least
-through December 31, 2026.
+Rosalind, GPT-6 / GPT-6.2 Astra for Law, and GPT-6.2 / GPT-6.3 Astra Healthcare
+rates are promotional at least through December 31, 2026.
 The deprecated [Daybreak Blue alias](https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest)
 currently resolves to GPT-5.6 Sol, so it uses that card. Rosalind rates are in
 the official pricing table; separate cache-write pricing does not apply, so
@@ -144,6 +145,7 @@ OpenAI also publishes these higher **Standard long-context** rates:
 
 | Model match     | Input         | Output        | Cache write   | Cache read   |
 | --------------- | ------------- | ------------- | ------------- | ------------ |
+| `gpt-6.3-astra` | $16.00 / MTok | $60.00 / MTok | $20.00 / MTok | $0.80 / MTok |
 | `gpt-6.2-astra` | $16.00 / MTok | $60.00 / MTok | $20.00 / MTok | $0.80 / MTok |
 | `gpt-6.2-sol`   | $4.00 / MTok  | $15.00 / MTok | $5.00 / MTok  | $0.20 / MTok |
 | `gpt-6-astra`   | $20.00 / MTok | $75.00 / MTok | $25.00 / MTok | $2.00 / MTok |
@@ -230,9 +232,9 @@ The tier is chosen by substring-matching the model name, **most specific first**
   other `sonnet` ids and missing/empty legacy model ids → standard Sonnet.
 - `haiku-4-5` → Haiku 4.5; `3-haiku` (but not `3-5-haiku`) → the cheapest
   Claude 3 Haiku tier; any other `haiku` → Haiku 3.5 legacy.
-- `gpt-6.2-astra` / `gpt-6.2-sol` / `gpt-6.1-terra` / `gpt-6-astra` / `gpt-6.1-sol` /
+- `gpt-6.3-astra` / `gpt-6.2-astra` / `gpt-6.2-sol` / `gpt-6.1-terra` / `gpt-6-astra` / `gpt-6.1-sol` /
   `gpt-6-sol` / `gpt-6-luna` → dedicated rates and `Astra` / `Sol` / `Terra` /
-  `Luna` labels; `gpt-6-cyber`, `gpt-6-rosalind`, and the Astra for Law IDs →
+  `Luna` labels; `gpt-6-cyber`, `gpt-6-rosalind`, and the Astra for Law / Healthcare IDs →
   their specialized cards. Unknown GPT-6 suffixes stay unpriced.
 - `gpt-5.6` alias / `gpt-5.6-sol` / `terra` / `luna` → dedicated rates and family labels;
   `gpt-5.6-cyber` → its specialized rate card and `Cyber` label. Unknown

@@ -346,10 +346,17 @@ impl ModelPricing {
             }
         } else if m.contains("sonnet") {
             sonnet_pricing()
-        } else if matches_model_id(m, "gpt-6.2-astra") || matches_model_id(m, "gpt-6.2-astra-law") {
-            // Verified 2026-11-18 against the official pricing table. Like
-            // GPT-6.1 Sol, GPT-6.2 cache reads are 5% of input. The Law
-            // variant's rate is promotional at least through 2026-12-31.
+        } else if matches_model_id(m, "gpt-6.3-astra")
+            || matches_model_id(m, "gpt-6.3-astra-healthcare")
+            || matches_model_id(m, "gpt-6.2-astra")
+            || matches_model_id(m, "gpt-6.2-astra-law")
+            || matches_model_id(m, "gpt-6.2-astra-healthcare")
+        {
+            // Verified 2026-12-12 (GPT-6.3 Astra, GPT-6.2/6.3 Astra Healthcare)
+            // and 2026-11-18 (GPT-6.2 Astra / Law) against the official pricing
+            // table. Like GPT-6.1 Sol, GPT-6.2/6.3 cache reads are 5% of input.
+            // The Law and Healthcare variants' rates are promotional at least
+            // through 2026-12-31.
             openai_6x_pricing(8.0, 40.0)
         } else if matches_model_id(m, "gpt-6.2-sol") {
             openai_6x_pricing(2.0, 10.0)
@@ -616,8 +623,11 @@ impl ModelPricing {
         } else if [
             "gpt-6-astra",
             "gpt-6.2-astra",
+            "gpt-6.3-astra",
             "gpt-6-astra-law",
             "gpt-6.2-astra-law",
+            "gpt-6.2-astra-healthcare",
+            "gpt-6.3-astra-healthcare",
         ]
         .iter()
         .any(|id| matches_model_id(m, id))
@@ -1531,9 +1541,23 @@ mod tests {
     #[test]
     fn gpt6_x_rates_and_labels() {
         for (model, input, output, write, read, family) in [
+            ("gpt-6.3-astra", 8.0, 40.0, 10.0, 0.40, "Astra"),
+            ("openai/gpt-6.3-astra", 8.0, 40.0, 10.0, 0.40, "Astra"),
+            ("GPT-6.3-ASTRA", 8.0, 40.0, 10.0, 0.40, "Astra"),
+            ("gpt-6.3-astra-high", 8.0, 40.0, 10.0, 0.40, "Astra"),
+            ("gpt-6.3-astra-healthcare", 8.0, 40.0, 10.0, 0.40, "Astra"),
+            (
+                "gpt-6.3-astra-healthcare-high",
+                8.0,
+                40.0,
+                10.0,
+                0.40,
+                "Astra",
+            ),
             ("gpt-6.2-astra", 8.0, 40.0, 10.0, 0.40, "Astra"),
             ("openai/gpt-6.2-astra", 8.0, 40.0, 10.0, 0.40, "Astra"),
             ("gpt-6.2-astra-law", 8.0, 40.0, 10.0, 0.40, "Astra"),
+            ("gpt-6.2-astra-healthcare", 8.0, 40.0, 10.0, 0.40, "Astra"),
             ("gpt-6-astra-law", 10.0, 50.0, 10.0, 1.0, "Astra"),
             ("gpt-6.2-sol", 2.0, 10.0, 2.50, 0.10, "Sol"),
             ("gpt-6.1-terra", 1.0, 5.0, 1.25, 0.05, "Terra"),
@@ -1607,6 +1631,8 @@ mod tests {
             "gpt-6-astra-mini",
             "gpt-6.2-sol-mini",
             "gpt-6.2-astra-mini",
+            "gpt-6.3-astra-mini",
+            "gpt-6.3-astra-law",
             "gpt-6.2-luna",
             "gemini-4-hydrogen-lite",
             "grok-4.6-fast",

@@ -309,6 +309,128 @@ fn astra_codex_cost_and_family() {
 }
 
 #[test]
+fn astra_6_3_codex_rollout_cost_family_and_drilldown() {
+    let home = TempDir::new().unwrap();
+    let sess_dir = home.path().join(".codex/sessions/2026/12/12");
+    fs::create_dir_all(&sess_dir).unwrap();
+    let sid = "01a26c68-d375-7602-85dd-5e559df7a4e0";
+    let rollout = sess_dir.join(format!("rollout-2026-12-12T15-38-59-{sid}.jsonl"));
+    // Matches the live Codex v0.177.4 rollout format for gpt-6.3-astra.
+    let transcript = [
+        serde_json::json!({
+            "timestamp": "2026-12-12T22:38:59.845Z",
+            "type": "session_meta",
+            "payload": {
+                "id": sid,
+                "cwd": "/Users/test/astra63proj",
+                "originator": "codex_exec",
+                "cli_version": "0.177.4",
+                "source": "exec",
+                "model_provider": "openai"
+            }
+        }),
+        serde_json::json!({
+            "timestamp": "2026-12-12T22:39:01.038Z",
+            "type": "turn_context",
+            "payload": {
+                "cwd": "/Users/test/astra63proj",
+                "model": "gpt-6.3-astra",
+                "effort": "high"
+            }
+        }),
+        serde_json::json!({
+            "timestamp": "2026-12-12T22:39:01.100Z",
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": "Reply with the single word pong"}]
+            }
+        }),
+        serde_json::json!({
+            "timestamp": "2026-12-12T22:39:02.900Z",
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "assistant",
+                "phase": "final_answer",
+                "content": [{"type": "output_text", "text": "pong"}]
+            }
+        }),
+        serde_json::json!({
+            "timestamp": "2026-12-12T22:39:02.992Z",
+            "type": "token_usage_record",
+            "payload": {
+                "model": "gpt-6.3-astra",
+                "usage": {
+                    "input_tokens": 25_620,
+                    "cached_input_tokens": 11_008,
+                    "cache_write_input_tokens": 0,
+                    "output_tokens": 5
+                }
+            }
+        }),
+        serde_json::json!({
+            "timestamp": "2026-12-12T22:39:02.996Z",
+            "type": "event_msg",
+            "payload": {
+                "type": "token_count",
+                "info": {
+                    "total_token_usage": {
+                        "input_tokens": 25_620,
+                        "cached_input_tokens": 11_008,
+                        "cache_write_input_tokens": 0,
+                        "output_tokens": 5
+                    },
+                    "last_token_usage": {
+                        "input_tokens": 25_620,
+                        "cached_input_tokens": 11_008,
+                        "cache_write_input_tokens": 0,
+                        "output_tokens": 5
+                    }
+                }
+            }
+        }),
+    ]
+    .iter()
+    .map(|r| format!("{r}\n"))
+    .collect::<String>();
+    fs::write(&rollout, transcript).unwrap();
+
+    // Uncached input = 25,620 - 11,008 = 14,612; cached input = 11,008; output = 5.
+    // Cost = (14,612 * 8.0 + 11,008 * 0.40 + 5 * 40.0) / 1_000_000 = 0.1214992.
+    let expected_cost = (14_612.0 * 8.0 + 11_008.0 * 0.40 + 5.0 * 40.0) / 1_000_000.0;
+
+    let out = run(
+        home.path(),
+        &[
+            "cost",
+            "--by",
+            "model",
+            "--model",
+            "gpt-6.3-astra",
+            "--json",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    let rows = json_of(&out);
+    let model_row = rows.as_array().unwrap().first().unwrap();
+    assert_eq!(model_row["model"].as_str(), Some("gpt-6.3-astra"));
+    assert_eq!(model_row["model_family"].as_str(), Some("Astra"));
+    assert_eq!(model_row["input_tokens"].as_u64(), Some(14_612));
+    assert_eq!(model_row["cache_read_tokens"].as_u64(), Some(11_008));
+    assert_eq!(model_row["output_tokens"].as_u64(), Some(5));
+    assert!((model_row["cost_usd"].as_f64().unwrap() - expected_cost).abs() < 1e-9);
+
+    let out = run(home.path(), &["show", sid, "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    let shown = json_of(&out);
+    assert_eq!(shown["session_id"].as_str(), Some(sid));
+    assert_eq!(shown["model"].as_str(), Some("gpt-6.3-astra"));
+    assert!((shown["cost_usd"].as_f64().unwrap() - expected_cost).abs() < 1e-9);
+}
+
+#[test]
 fn codex_session_drilldown_resolves_indexed_id() {
     let home = fixture_home_with_codex();
     let out = run(home.path(), &["show", "codex-a", "--json"]);

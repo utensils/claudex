@@ -707,6 +707,61 @@ fn reprice_revision_10_applies_november_2026_rates_to_retained_rows() {
 }
 
 #[test]
+fn reprice_revision_13_applies_gpt63_astra_rates_to_retained_rows() {
+    let tmp = TempDir::new().unwrap();
+    let db = tmp.path().join("index.db");
+    seed_v5_db(
+        &db,
+        &[
+            ("astra63", "codex", "gpt-6.3-astra", 1_000_000, 0, 0.0),
+            (
+                "astra63hc",
+                "codex",
+                "gpt-6.3-astra-healthcare",
+                1_000_000,
+                0,
+                0.0,
+            ),
+            (
+                "astra62hc",
+                "codex",
+                "gpt-6.2-astra-healthcare",
+                1_000_000,
+                0,
+                0.0,
+            ),
+            ("embedded", "pi", "openai/gpt-6.3-astra", 1_000_000, 0, 0.77),
+        ],
+    );
+    drop(IndexStore::open_at(&db).unwrap());
+    let conn = Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE token_usage SET cost_usd = 0 WHERE cost_source = 'computed'",
+        [],
+    )
+    .unwrap();
+    conn.execute("UPDATE sessions SET present_on_disk = 0", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE meta SET value = '12' WHERE key = 'pricing_revision'",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    drop(IndexStore::open_at(&db).unwrap());
+    for (session, expected) in [("astra63", 8.0), ("astra63hc", 8.0), ("astra62hc", 8.0)] {
+        let (cost, source) = token_cost(&db, session);
+        assert_eq!(source, "computed");
+        assert!((cost - expected).abs() < 1e-9, "{session}: {cost}");
+    }
+    assert_eq!(token_cost(&db, "embedded"), (0.77, "provider".to_string()));
+    assert_eq!(
+        meta_val(&db, "pricing_revision"),
+        Some(scriber::index::PRICING_REVISION.to_string())
+    );
+}
+
+#[test]
 fn reprice_applies_astra_rates_to_retained_rows() {
     let tmp = TempDir::new().unwrap();
     let db = tmp.path().join("index.db");

@@ -42,9 +42,9 @@ const SCHEMA_VERSION: i64 = 10;
 /// row is repriced in place (see `maybe_reprice`). Independent of
 /// `SCHEMA_VERSION`, which tracks table shape rather than cost values.
 /// Review promotional rates after 2026-12-31 (Gemini 3.6–3.8 Flash, GPT-6
-/// Rosalind, GPT-6 / 6.2 Astra for Law); any changed published rate needs
-/// another bump.
-pub const PRICING_REVISION: i64 = 12;
+/// Rosalind, GPT-6 / 6.2 Astra for Law, GPT-6.2 / 6.3 Astra Healthcare); any
+/// changed published rate needs another bump.
+pub const PRICING_REVISION: i64 = 13;
 
 /// Revision for canonical project/worktree normalization. Bump when the
 /// 4-layer resolver rules in `crate::project` improve so retained rows are
