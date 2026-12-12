@@ -71,10 +71,10 @@
     );
   --vp-home-hero-image-filter: blur(56px);
 
-  /* Buttons */
+  /* Buttons — VitePress binds --vp-button-*-bg to background-color, so use solid colors here */
   --vp-button-brand-border: var(--scriber-copper-deep);
   --vp-button-brand-text: #ffffff;
-  --vp-button-brand-bg: linear-gradient(180deg, #e27d5b 0%, #c8603d 100%);
+  --vp-button-brand-bg: var(--scriber-copper-deep);
   --vp-button-brand-hover-border: var(--scriber-copper-ink);
   --vp-button-brand-hover-text: #ffffff;
   --vp-button-brand-hover-bg: var(--scriber-copper-ink);
@@ -133,11 +133,14 @@
   --vp-home-hero-image-filter: blur(62px);
 
   --vp-button-brand-text: #0b0e13;
-  --vp-button-brand-bg: linear-gradient(180deg, #f29e74 0%, #e27d5b 100%);
+  --vp-button-brand-bg: #f0956a;
   --vp-button-brand-border: #f29e74;
   --vp-button-brand-hover-text: #0b0e13;
   --vp-button-brand-hover-bg: #f6b28f;
   --vp-button-brand-hover-border: #f6b28f;
+  --vp-button-brand-active-text: #0b0e13;
+  --vp-button-brand-active-bg: #e27d5b;
+  --vp-button-brand-active-border: #e27d5b;
 
   --vp-button-alt-bg: #141a24;
   --vp-button-alt-border: #2a3446;
@@ -157,8 +160,10 @@
   -webkit-backdrop-filter: blur(12px);
 }
 
-.VPNavBar:not(.home.top) .content-body {
-  background: color-mix(in srgb, var(--vp-c-bg) 82%, transparent);
+@media (min-width: 960px) {
+  .VPNavBar:not(.home.top) .content-body {
+    background: color-mix(in srgb, var(--vp-c-bg) 82%, transparent);
+  }
 }
 
 .VPNavBarTitle .logo {
@@ -218,6 +223,11 @@
 }
 
 .VPButton.brand {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(0, 0, 0, 0.06) 100%
+  );
   box-shadow:
     0 1px 0 rgba(255, 255, 255, 0.25) inset,
     0 8px 22px rgba(226, 125, 91, 0.25);
@@ -240,6 +250,16 @@
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: 0.85rem;
   margin: 1.25rem 0 2.75rem;
+}
+
+@media (max-width: 639px) {
+  .scriber-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .scriber-metric:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
 }
 
 .scriber-metric {
@@ -385,10 +405,8 @@
   text-decoration-color: var(--scriber-copper);
 }
 
-/* Tables */
+/* Tables — keep VitePress's block + overflow-x:auto so wide tables scroll cleanly on mobile */
 .vp-doc table {
-  display: table;
-  width: 100%;
   border-collapse: collapse;
   margin: 1.5rem 0;
 }
@@ -448,6 +466,7 @@
 .terminal-dot {
   width: 10px;
   height: 10px;
+  flex-shrink: 0;
   border-radius: 50%;
   display: inline-block;
   background: #364154;
@@ -460,6 +479,9 @@
 .terminal-title {
   margin-left: 0.5rem;
   letter-spacing: 0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .terminal {
