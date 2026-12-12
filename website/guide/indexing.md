@@ -25,8 +25,8 @@ staleness window and data-root stamp.
 | First run of any read command      | Full scan of every provider's transcripts, populate tables. |
 | Subsequent runs, last sync ≤ 5 min | Use the cached index as-is.                                 |
 | Subsequent runs, last sync > 5 min | Incremental per-provider sync — add new, update changed.    |
-| `scriber index`                    | Force a sync of every provider right now (incremental).     |
-| `scriber index --force`            | Wipe the database and rebuild from scratch.                 |
+| `scriber sync`                     | Force a sync of every provider right now (incremental).     |
+| `scriber sync --rebuild`           | Wipe the database and rebuild from scratch.                 |
 
 The staleness window is `STALE_SECS = 300` in `crates/scriber/src/index.rs`.
 
@@ -46,7 +46,7 @@ When a session file disappears from disk (you archive or delete it), its rows
 are **not** removed. They're flagged as no-longer-on-disk (`present_on_disk = 0`,
 `archived_at` stamped) and retained — so cost, search, and history still include
 them. Use `--on-disk-only` on a report to scope to live files. The only command
-that discards retained data is `scriber index --force`.
+that discards retained data is `scriber sync --rebuild`.
 
 ## When to force a rebuild
 
@@ -57,7 +57,7 @@ A `SCHEMA_VERSION` bump no longer triggers a rebuild — migrations are
 additive and non-destructive, so upgrades preserve your retained history.
 
 ```bash
-scriber index --force
+scriber sync --rebuild
 ```
 
 ## Bypassing the index

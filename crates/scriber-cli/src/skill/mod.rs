@@ -83,7 +83,8 @@ fn expand_targets(requested: &[SkillTarget]) -> Vec<SkillTarget> {
         match target {
             SkillTarget::All => {
                 push(SkillTarget::ClaudeCode, &mut targets);
-                push(SkillTarget::Codex, &mut targets);
+                push(SkillTarget::Agents, &mut targets);
+                push(SkillTarget::Antigravity, &mut targets);
                 push(SkillTarget::Pi, &mut targets);
                 push(SkillTarget::OpenClaw, &mut targets);
                 push(SkillTarget::AgentsMd, &mut targets);
@@ -109,15 +110,50 @@ fn plan_target(
                 content: Content::Text(templates::skill_md(Flavor::ClaudeCode, command_list)),
             }])
         }
-        SkillTarget::Codex => {
+        SkillTarget::Agents => {
             let base = base_dir(mode, args, ".agents", ".agents")?;
             Ok(vec![Artifact {
                 path: base.join("skills").join("scriber").join("SKILL.md"),
-                content: Content::Text(templates::skill_md(Flavor::Codex, command_list)),
+                content: Content::Text(templates::skill_md(Flavor::AgentSkills, command_list)),
+            }])
+        }
+        SkillTarget::Antigravity => {
+            let base = base_dir(mode, args, ".gemini", ".gemini")?;
+            Ok(vec![Artifact {
+                path: base.join("skills").join("scriber").join("SKILL.md"),
+                content: Content::Text(templates::skill_md(Flavor::AgentSkills, command_list)),
+            }])
+        }
+        SkillTarget::OpenCode => {
+            let base = base_dir(mode, args, ".opencode", ".config/opencode")?;
+            Ok(vec![Artifact {
+                path: base.join("skills").join("scriber").join("SKILL.md"),
+                content: Content::Text(templates::skill_md(Flavor::AgentSkills, command_list)),
+            }])
+        }
+        SkillTarget::Copilot => {
+            let base = base_dir(mode, args, ".github", ".copilot")?;
+            Ok(vec![Artifact {
+                path: base.join("skills").join("scriber").join("SKILL.md"),
+                content: Content::Text(templates::skill_md(Flavor::AgentSkills, command_list)),
+            }])
+        }
+        SkillTarget::Cursor => {
+            let base = base_dir(mode, args, ".cursor", ".cursor")?;
+            Ok(vec![Artifact {
+                path: base.join("skills").join("scriber").join("SKILL.md"),
+                content: Content::Text(templates::skill_md(Flavor::AgentSkills, command_list)),
+            }])
+        }
+        SkillTarget::Omp => {
+            let base = base_dir(mode, args, ".omp/agent", ".omp/agent")?;
+            Ok(vec![Artifact {
+                path: base.join("skills").join("scriber").join("SKILL.md"),
+                content: Content::Text(templates::skill_md(Flavor::Pi, command_list)),
             }])
         }
         SkillTarget::Pi => {
-            let base = base_dir(mode, args, ".pi", ".pi")?;
+            let base = base_dir(mode, args, ".pi", ".pi/agent")?;
             Ok(vec![Artifact {
                 path: base.join("skills").join("scriber").join("SKILL.md"),
                 content: Content::Text(templates::skill_md(Flavor::Pi, command_list)),

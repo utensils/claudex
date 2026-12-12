@@ -1,30 +1,217 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use chrono::DateTime;
+use clap::ValueEnum;
 
 use crate::cli::ResolvedFilter;
+use crate::commands::{budget, models, open_fresh_index, timeline};
 use crate::ui;
-use scriber::index::IndexStore;
 use scriber::parser::SessionStats;
 use scriber::parser::parse_session;
+use scriber::plan::Plan;
 use scriber::providers::enabled_default;
 use scriber::store::{SessionStore, decode_project_name, display_project_name, short_name};
 use scriber::types::{ModelPricing, TokenUsage};
 
-pub fn run(
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
+pub enum CostGroupBy {
+    #[default]
+    Project,
+    Model,
+    Provider,
+    Session,
+    Day,
+    Week,
+}
+
+pub struct CostOptions<'a> {
+    pub project: Option<&'a str>,
+    pub by: CostGroupBy,
+    pub budget: Option<Option<f64>>,
+    pub plan: Plan,
+    pub limit: usize,
+    pub json: bool,
+    pub no_index: bool,
+    pub filter: &'a ResolvedFilter,
+}
+
+pub fn run_grouped(opts: CostOptions<'_>) -> Result<()> {
+    if let Some(budget_arg) = opts.budget {
+        if opts.no_index {
+            bail!("--budget requires the index; remove --no-index");
+        }
+        if opts.by != CostGroupBy::Project {
+            bail!("--budget cannot be combined with --by");
+        }
+        let monthly = match budget_arg {
+            Some(v) => v,
+            None => scriber::config::source_config()?
+                .monthly_budget_usd
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "--budget requires a USD amount (e.g. --budget 250) or monthly_budget_usd in config.json"
+                    )
+                })?,
+        };
+        return budget::run(monthly, opts.project, opts.json, opts.filter);
+    }
+
+    match opts.by {
+        CostGroupBy::Model => {
+            if opts.no_index {
+                bail!("--by model requires the index; remove --no-index");
+            }
+            return models::run(opts.project, opts.limit, opts.json, opts.filter);
+        }
+        CostGroupBy::Provider => {
+            if opts.no_index {
+                bail!("--by provider requires the index; remove --no-index");
+            }
+            return run_by_provider(opts.project, opts.limit, opts.json, opts.filter);
+        }
+        CostGroupBy::Day => {
+            if opts.no_index {
+                bail!("--by day requires the index; remove --no-index");
+            }
+            if opts.project.is_some() {
+                bail!("--project is not supported with --by day");
+            }
+            return timeline::run(false, opts.limit, opts.json, opts.filter);
+        }
+        CostGroupBy::Week => {
+            if opts.no_index {
+                bail!("--by week requires the index; remove --no-index");
+            }
+            if opts.project.is_some() {
+                bail!("--project is not supported with --by week");
+            }
+            return timeline::run(true, opts.limit, opts.json, opts.filter);
+        }
+        CostGroupBy::Project | CostGroupBy::Session => {}
+    }
+
+    let per_session = opts.by == CostGroupBy::Session;
+    run_with_plan(
+        opts.project,
+        per_session,
+        opts.limit,
+        opts.json,
+        opts.no_index,
+        opts.plan,
+        opts.filter,
+    )
+}
+
+fn run_with_plan(
     project: Option<&str>,
     per_session: bool,
     limit: usize,
     json: bool,
     no_index: bool,
+    plan: Plan,
     filter: &ResolvedFilter,
 ) -> Result<()> {
-    if !no_index && let Ok(()) = run_indexed(project, per_session, limit, json, filter) {
+    if no_index {
+        return run_from_files(project, per_session, limit, json, filter);
+    }
+    run_indexed(project, per_session, limit, json, plan, filter)
+}
+
+fn run_by_provider(
+    project: Option<&str>,
+    limit: usize,
+    json: bool,
+    filter: &ResolvedFilter,
+) -> Result<()> {
+    let providers = enabled_default()?;
+    let idx = open_fresh_index(&providers)?;
+    let mut rows = idx.query_cost_by_provider(project, filter)?;
+    rows.truncate(limit);
+
+    if json {
+        let output: Vec<_> = rows
+            .iter()
+            .map(|r| {
+                serde_json::json!({
+                    "provider": r.provider,
+                    "session_count": r.session_count,
+                    "input_tokens": r.input_tokens,
+                    "output_tokens": r.output_tokens,
+                    "cache_creation_tokens": r.cache_creation_tokens,
+                    "cache_read_tokens": r.cache_read_tokens,
+                    "models": r.models,
+                    "cost_usd": r.cost_usd,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&output)?);
         return Ok(());
     }
-    run_from_files(project, per_session, limit, json, filter)
+
+    if rows.is_empty() {
+        println!("No provider cost data found.");
+        return Ok(());
+    }
+
+    let mut table = ui::table();
+    table.set_header(ui::header([
+        "Provider",
+        "Sessions",
+        "Input",
+        "Output",
+        "Cache Write",
+        "Cache Read",
+        "Model(s)",
+        "Cost (USD)",
+    ]));
+    ui::right_align(&mut table, &[1, 2, 3, 4, 5, 7]);
+
+    let mut total_sessions = 0i64;
+    let mut total_in = 0i64;
+    let mut total_out = 0i64;
+    let mut total_cw = 0i64;
+    let mut total_cr = 0i64;
+    let mut total_cost = 0.0f64;
+
+    for r in &rows {
+        total_sessions += r.session_count;
+        total_in += r.input_tokens;
+        total_out += r.output_tokens;
+        total_cw += r.cache_creation_tokens;
+        total_cr += r.cache_read_tokens;
+        total_cost += r.cost_usd;
+        let models = if r.models.is_empty() {
+            "-".to_string()
+        } else {
+            r.models.join("/")
+        };
+        table.add_row([
+            ui::cell_provider(&r.provider),
+            ui::cell_count(r.session_count as u64),
+            ui::cell_count(r.input_tokens as u64),
+            ui::cell_count(r.output_tokens as u64),
+            ui::cell_count(r.cache_creation_tokens as u64),
+            ui::cell_count(r.cache_read_tokens as u64),
+            ui::cell_model(&models),
+            ui::cell_cost(r.cost_usd),
+        ]);
+    }
+    if rows.len() > 1 {
+        table.add_row(ui::total_row([
+            "TOTAL".to_string(),
+            ui::fmt_count(total_sessions as u64),
+            ui::fmt_count(total_in as u64),
+            ui::fmt_count(total_out as u64),
+            ui::fmt_count(total_cw as u64),
+            ui::fmt_count(total_cr as u64),
+            String::new(),
+            ui::fmt_cost(total_cost),
+        ]));
+    }
+    println!("{table}");
+    Ok(())
 }
 
 /// When the displayed rows were truncated to `--limit`, print a dim caption
@@ -46,11 +233,11 @@ fn run_indexed(
     per_session: bool,
     limit: usize,
     json: bool,
+    plan: Plan,
     filter: &ResolvedFilter,
 ) -> Result<()> {
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let idx = open_fresh_index(&providers)?;
 
     if per_session {
         let rows = idx.query_cost_per_session(project, filter, limit)?;
@@ -231,6 +418,21 @@ fn run_indexed(
     ]));
     println!("{table}");
     print_truncation_note(rows.len(), summary.project_count, "projects");
+    if let Plan::FlatMonthly { usd_per_month } = plan {
+        let leverage = if usd_per_month > 0.0 {
+            summary.cost_usd / usd_per_month
+        } else {
+            0.0
+        };
+        println!(
+            "{}",
+            ui::note(&format!(
+                "Plan: flat-monthly ({}/mo) · API-equivalent {} ({leverage:.1}× monthly fee)",
+                ui::fmt_cost(usd_per_month),
+                ui::fmt_cost(summary.cost_usd),
+            ))
+        );
+    }
     Ok(())
 }
 

@@ -1,113 +1,93 @@
 ---
 name: scriber
-description: Query, search, and analyze Claude Code, OpenAI Codex, GitHub Copilot, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, and OpenClaw sessions using the scriber CLI. Use when asked about session history, token costs, tool usage, search past conversations, export sessions, or inspect agent activity across providers and projects.
+description: Query, search, and analyze local coding-agent sessions across 21 harnesses (Claude Code, OpenAI Codex, Antigravity, Cursor, GitHub Copilot, VS Code Copilot, Goose, Zed, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, Kilo Code, Factory Droid, Kiro, Mistral Vibe, Crush, OpenHands, and OpenClaw) using the scriber CLI. Use whenever asked about past sessions, token or USD spend, monthly budgets, model or provider breakdowns, worktree-rolled-up project activity, searching past conversations, linked GitHub PRs, frequently modified files, tool usage, or exporting transcripts.
 argument-hint: [subcommand or query]
 allowed-tools: Bash(scriber:*), Read, Glob, Grep
 license: MIT
 ---
 
-# scriber — multi-provider agent session analytics
+# scriber — Multi-Provider Coding Agent Analytics
 
-scriber indexes the local session transcripts of eleven coding agents into a
-SQLite database at `~/.scriber/index.db` and reports across all of them:
+`scriber` indexes local transcripts from **21 coding-agent harnesses** into an
+additive, zstd-compressed SQLite + FTS5 index at `~/.scriber/index.db` and
+normalizes git worktrees, subdirectories, and remotes into canonical projects.
 
-- **Claude Code** — `~/.claude/projects/**.jsonl`
-- **OpenAI Codex** — `~/.codex/sessions/**` and `~/.codex/archived_sessions/`
-- **GitHub Copilot CLI** — `~/.copilot/session-state/*/events.jsonl`
-- **VS Code Copilot Chat** — VS Code `workspaceStorage/*/chatSessions/` (stable + Insiders)
-- **Pi** — `~/.pi/agent/sessions/**`
-- **OMP** — `~/.omp/agent/sessions/**` (including nested subagents and model-usage records)
-- **Gemini CLI** — `~/.gemini/tmp/**/chats/session-*`
-- **OpenCode** — `~/.local/share/opencode/opencode.db` or legacy `storage/`
-- **Cline** — `~/.cline/data/sessions/` and VS Code extension tasks
-- **Roo Code** — VS Code extension tasks (`roo`)
-- **OpenClaw** — `${OPENCLAW_STATE_DIR:-~/.openclaw}/agents/*/sessions/`
+## Supported Providers (21)
 
-Every reporting command spans all eleven providers by default. The index is
-**additive**: sessions archived or deleted from disk are retained, so historical
-usage never disappears.
+`claude`, `codex`, `copilot`, `copilot-vscode`, `openclaw`, `pi`, `omp`,
+`gemini`, `opencode`, `cline`, `roo`, `antigravity`, `cursor`, `goose`, `zed`,
+`kilo`, `droid`, `kiro`, `vibe`, `crush`, `openhands`.
+
+Every reporting command spans all enabled providers by default. Sessions
+deleted or archived on disk are **retained** in the index (`present_on_disk=0`).
+
+## Decision Tree — Pick the Right Command
+
+| User Question | Command |
+| --- | --- |
+| "Give me a quick overview of recent work" | `scriber` (bare dashboard) or `scriber stats --json` |
+| "Which projects/repos am I spending time and money on?" | `scriber projects --since 30d --json` |
+| "Show worktrees rolled up under a repo" | `scriber projects --project <name> --worktrees` |
+| "List recent sessions (optionally by provider/file)" | `scriber sessions --since 7d --limit 20 --json` |
+| "Inspect one session in detail (or read its messages)" | `scriber show <id-prefix> --messages --json` |
+| "Where did we discuss `<topic>`?" | `scriber search "<query>" --context 1 --limit 15 --json` |
+| "Exact case-sensitive search across all providers" | `scriber search "<ExactSymbol>" --case-sensitive --json` |
+| "How much did I spend by project / model / provider / day / week?" | `scriber cost --by <project\|model\|provider\|session\|day\|week> --since 30d --json` |
+| "Am I on track for my monthly budget?" | `scriber cost --budget 250 --json` (or bare `--budget` if configured) |
+| "Flat-monthly subscription leverage" | `scriber stats --plan flat-monthly:250 --json` |
+| "Most-used tools / hot files / PRs / turn latency / timeline" | `scriber stats --<tools\|files\|prs\|turns\|timeline\|weekly\|activity> --json` |
+| "Export a session (even if deleted from disk)" | `scriber export <id-prefix> --json` or `--format markdown` |
+| "Check provider health / root dirs (read-only)" | `scriber sync --status --json` (add `--deep` to count parse failures) |
 
 ## Commands
 
-- `scriber sessions` — List sessions grouped by project
-- `scriber cost` — Token usage and approximate cost report
-- `scriber search` — Full-text search across session messages
-- `scriber tools` — Tool usage frequency report
+- `scriber projects` — Canonical project rollup across worktrees, subdirectories, and providers
+- `scriber sessions` — Browse and filter coding sessions
+- `scriber show` — Inspect one session in full detail (tokens, models, tools, files, PRs, messages)
+- `scriber search` — Full-text search across all indexed session messages
+- `scriber cost` — Spend, token, model, and monthly budget analytics
+- `scriber stats` — Activity summary and telemetry (tools, files, PRs, turns, timeline, activity)
+- `scriber export` — Export session transcripts to Markdown or JSON (including retained sessions)
+- `scriber sync` — Sync the session index, inspect provider health, or prune/vacuum the database
 - `scriber watch` — Tail Claude Code's debug log in real time with formatted output
-- `scriber summary` — Dashboard overview of sessions, cost, and tool usage
-- `scriber session` — Detailed report for a single session
-- `scriber export` — Export session transcripts to markdown or JSON
-- `scriber index` — Manage the session index (normally updated automatically)
-- `scriber providers` — Provider health, roots, sync status, and parse diagnostics
-- `scriber timeline` — Daily or weekly usage trend
-- `scriber budget` — Budget view for monthly usage
-- `scriber activity` — Recent sessions, PRs, files, and slow projects in one report
-- `scriber turns` — Per-turn timing analysis (avg, p50, p95, max duration)
-- `scriber prs` — PR linkage report — sessions linked to pull requests
-- `scriber files` — Most frequently modified files across sessions
-- `scriber models` — Model usage breakdown — call counts, token usage, cost per model
-- `scriber update` — Self-update to the latest scriber release (or a specific tag)
+- `scriber skills` — Generate or install the scriber agent skill for coding harnesses
 - `scriber completions` — Generate shell completions
-- `scriber skills` — Generate or install the scriber agent skill for Claude Code, Codex, Pi, or OpenClaw
+- `scriber update` — Self-update to the latest scriber release (or a specific tag)
 
 Run `scriber <command> --help` for full flags.
 
-## Filtering
+## Shared Filter Flags
 
 | Flag | Effect |
 | --- | --- |
-| `--provider <claude\|codex\|copilot\|copilot-vscode\|pi\|omp\|gemini\|opencode\|cline\|roo\|openclaw>` | Restrict indexed reports to provider(s); repeatable or comma-separated. Default: all. |
-| `--model <substr>` | Filter indexed reports by model (e.g. `opus`, `gpt-5`). |
-| `--since <when>` / `--until <when>` | Date range. Accepts `YYYY-MM-DD`, RFC3339, or a relative span (`7d`, `12h`, `2w`). |
-| `--on-disk-only` | Exclude retained sessions whose file was archived/deleted. |
-| `--project <substr>` | Filter by project path substring on commands that expose project scoping. |
-| `--json` | Machine-readable output. Row-oriented reports include a `provider` key per row. |
-| `--no-index` | Scan Claude transcripts directly; this rejects non-Claude providers. |
+| `--provider <id[,id...]>` | Restrict to one or more of the 21 provider IDs (repeatable or comma-separated). |
+| `--model <substr>` | Substring match on model ID (e.g. `opus`, `sonnet`, `gpt-6`, `gemini-4`). |
+| `--since <when>` / `--until <when>` | Accepts `YYYY-MM-DD`, RFC3339, `today`, `yesterday`, `mtd`, or spans (`7d`, `12h`, `2w`, `1mo`). |
+| `--project <substr>` | Substring match on project path (also matches raw CWD and git remote in `projects`; supported on `projects`, `sessions`, `show`, `search`, `cost` except `--by day\|week`, `stats` with `--tools`/`--files`/`--prs`/`--turns`, and `export`). |
+| `--on-disk-only` | Exclude retained sessions whose source file was archived/deleted. |
+| `--json` | Stable machine-readable JSON output for agents and scripts. |
+| `--no-index` | Scan Claude Code transcripts directly (rejects non-Claude providers). |
 
-Provider/date/model filters work on indexed reporting commands including
-`summary`, `sessions`, `cost`, `tools`, `models`, `search`, `turns`, `prs`, and
-`files`. Session drill-down resolves every provider through indexed
-records. Use `--no-index` only for Claude transcript recovery/debugging.
+## Configuration & Extra Sources
 
-## Additional session directories
+- Repeatable global `--session-dir PROVIDER=PATH` adds extra directories without replacing defaults.
+- `~/.scriber/config.json` (or `$SCRIBER_CONFIG` / `--config FILE`) supports:
+  ```json
+  {
+    "providers": { "codex": { "session_dirs": ["/extra/codex"] } },
+    "projects": { "/tmp/ephemeral-wt*": "/Users/me/Projects/main-repo" },
+    "monthly_budget_usd": 250.0
+  }
+  ```
 
-Defaults remain enabled. Add directories with repeatable global
-`--session-dir PROVIDER=PATH`, for example `scriber --session-dir omp=/path/to/sessions index`.
-Or use `~/.scriber/config.json` (`$SCRIBER_DIR/config.json` when overridden),
-`SCRIBER_CONFIG`, or global `--config FILE`. The JSON format is
-`{"providers":{"omp":{"session_dirs":["/path/to/sessions"]}}}`.
-Relative config paths resolve beside the config file; CLI paths resolve from
-cwd; `~` expands. All providers accept extra roots. OpenCode roots contain
-`opencode.db` or legacy `storage/`; Cline/Roo roots contain task or session trees; other roots contain transcripts recursively.
-`scriber providers --json` reports `root_dirs`; `scriber index` syncs immediately.
-Extra directories affect indexed commands; `--no-index` scans only default Claude storage.
+## Agent Guardrails
 
-## When to use
+1. **Always pass `--json`** when parsing command output programmatically; avoid scraping human tables.
+2. **Never run `scriber watch`** — it blocks forever tailing a live log file.
+3. **Never run `scriber sync --rebuild`** unless the user explicitly asks to wipe and rebuild the index (it discards retained off-disk history).
+4. **Use `scriber sync --status --json`** for read-only health/provider diagnostics without triggering a sync.
+5. **Keep queries bounded** with `--limit` and `--since` on large multi-provider indexes; prefer `scriber show <id>` before `--messages` when metadata suffices.
 
-- "How much have I spent on Codex this month?" → `scriber cost --provider codex --since 30d`
-- "What would my Copilot usage cost at API rates?" → `scriber cost --provider copilot --since 30d`
-- "List my recent Pi sessions" → `scriber sessions --provider pi`
-- "Search OpenClaw trajectory-backed sessions" → `scriber search "tool timeout" --provider openclaw --json`
-- "Find where I discussed schema migrations" → `scriber search "schema migration"`
-- "What did session e1a2f4 do?" → `scriber session e1a2f4`
-- "Overall dashboard" → `scriber summary`
-- "Model cost breakdown across providers" → `scriber models`
+## Pricing Notes
 
-## Output for agents
-
-Add `--json` to reporting commands for stable, scriptable output. For exports,
-use `scriber export SESSION --format json` instead. Each row
-carries a `"provider"` key so results are unambiguous across providers. Cost is
-in USD; Pi/OMP/OpenCode/OpenClaw sessions report the provider's own per-message cost when
-available (local models are $0), Claude/Codex/Copilot are priced from a built-in
-per-model table (Copilot is subscription-billed, so its USD figure is an
-API-equivalent estimate; VS Code Copilot Chat stores no token counts and
-reports $0).
-
-## Notes
-
-- The index refreshes automatically (staleness window 5 min); `scriber index`
-  forces a sync, `scriber index --force` wipes and rebuilds (the only path that
-  discards retained data).
-- Worktree sessions roll up to their parent project; Claude subagent transcripts
-  roll up to their parent session.
+Providers that emit their own cost (`pi`, `omp`, `opencode`, `kilo`, `vibe`, `crush`, `openhands`, `openclaw`) store `'provider'` costs verbatim. Other providers (`claude`, `codex`, `copilot`, `antigravity`, `cursor`, `goose`, `zed`, `droid`, `kiro`, `gemini`, `cline`, `roo`) are priced from the built-in per-model rate card (local/Ollama/`:free` models price at `$0`; Copilot USD is an API-equivalent estimate; VS Code Copilot Chat lacks token counts and reports `$0`).

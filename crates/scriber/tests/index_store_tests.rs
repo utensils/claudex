@@ -379,7 +379,7 @@ fn search_fts_filters_by_project() {
     let filter = all();
     let hits = idx
         .search_fts(SearchFtsOptions {
-            query: "alpha",
+            query: "foo",
             project_filter: Some("alpha"),
             filter: &filter,
             role_filter: None,
@@ -390,16 +390,48 @@ fn search_fts_filters_by_project() {
             limit: 10,
         })
         .unwrap();
+    assert!(!hits.is_empty(), "expected hits for 'foo' in alpha");
     assert!(hits.iter().all(|h| h.project_name.contains("alpha")));
+
+    let empty = idx
+        .search_fts(SearchFtsOptions {
+            query: "foo",
+            project_filter: Some("beta"),
+            filter: &filter,
+            role_filter: None,
+            tool_filter: None,
+            file_filter: None,
+            pr_filter: None,
+            context: 0,
+            limit: 10,
+        })
+        .unwrap();
+    assert!(empty.is_empty(), "beta has no 'foo' messages");
 }
 
 #[test]
 fn search_fts_respects_limit() {
     let (_tmp, _store, idx) = build_fixture();
     let filter = all();
-    let hits = idx
+    // sess-a2 has TWO messages containing "foo" ("search for foo" and "foo result")
+    let all_hits = idx
         .search_fts(SearchFtsOptions {
-            query: "the",
+            query: "foo",
+            project_filter: None,
+            filter: &filter,
+            role_filter: None,
+            tool_filter: None,
+            file_filter: None,
+            pr_filter: None,
+            context: 0,
+            limit: 10,
+        })
+        .unwrap();
+    assert_eq!(all_hits.len(), 2, "fixture should produce 2 'foo' hits");
+
+    let limited = idx
+        .search_fts(SearchFtsOptions {
+            query: "foo",
             project_filter: None,
             filter: &filter,
             role_filter: None,
@@ -410,7 +442,7 @@ fn search_fts_respects_limit() {
             limit: 1,
         })
         .unwrap();
-    assert!(hits.len() <= 1);
+    assert_eq!(limited.len(), 1, "limit=1 must cap 2 hits to exactly 1");
 }
 
 #[test]
@@ -967,23 +999,54 @@ fn query_summary_counts_sessions_active_this_week_by_last_timestamp() {
 
 #[test]
 fn ensure_fresh_is_noop_within_staleness_window() {
-    let (_tmp, providers, mut idx) = build_fixture();
-    // fixture already synced; ensure_fresh should return immediately without
-    // changing anything.
+    let (tmp, providers, mut idx) = build_fixture();
     let before = idx.query_sessions(None, None, &all(), 100).unwrap().len();
+    // Write a brand-new session on disk after the fresh sync.
+    write_session(
+        &tmp.path().join("projects"),
+        "-Users-test-Projects-alpha",
+        "sess-after-sync",
+        &[
+            r#"{"type":"user","sessionId":"sess-after-sync","timestamp":"2026-04-15T00:00:00Z","message":{"content":"unindexed yet"}}"#,
+        ],
+    );
+    // Because the index synced < 300s ago, ensure_fresh must be a genuine no-op.
     idx.ensure_fresh(&providers).unwrap();
     let after = idx.query_sessions(None, None, &all(), 100).unwrap().len();
-    assert_eq!(before, after);
+    assert_eq!(
+        before, after,
+        "ensure_fresh must skip disk scan within staleness window"
+    );
+    // Explicit sync_now picks up the new session immediately.
+    idx.sync_now(&providers).unwrap();
+    assert_eq!(
+        idx.query_sessions(None, None, &all(), 100).unwrap().len(),
+        before + 1
+    );
 }
 
 #[test]
 fn force_rebuild_wipes_and_reindexes() {
-    let (_tmp, providers, mut idx) = build_fixture();
+    let (tmp, providers, mut idx) = build_fixture();
     let before = idx.query_sessions(None, None, &all(), 100).unwrap().len();
+    // Delete one session file and sync so it becomes a retained off-disk row.
+    fs::remove_file(
+        tmp.path()
+            .join("projects/-Users-test-Projects-gamma/sess-c1.jsonl"),
+    )
+    .unwrap();
+    idx.sync_now(&providers).unwrap();
+    assert_eq!(
+        idx.query_sessions(None, None, &all(), 100).unwrap().len(),
+        before,
+        "sync_now must retain deleted session"
+    );
+
+    // force_rebuild is the only destructive path and must drop the retained row.
     let indexed = idx.force_rebuild(&providers).unwrap();
     let after = idx.query_sessions(None, None, &all(), 100).unwrap().len();
-    assert_eq!(before, after);
-    assert!(indexed >= before);
+    assert_eq!(after, before - 1);
+    assert_eq!(indexed, after);
 }
 
 #[test]

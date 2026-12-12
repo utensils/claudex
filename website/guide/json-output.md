@@ -15,7 +15,7 @@ scriber cost --json --limit 5
 scriber sessions --json
 
 # Summary as JSON
-scriber summary --json
+scriber stats --json
 
 # Just Codex sessions, as JSON
 scriber sessions --provider codex --json
@@ -25,16 +25,16 @@ scriber sessions --provider codex --json
 
 ```bash
 # Total cost across everything
-scriber summary --json | jq '.total_cost_usd'
+scriber stats --json | jq '.total_cost_usd'
 
 # Project names only, sorted
 scriber sessions --json | jq -r '.[].project' | sort -u
 
 # p95 turn duration for one project
-scriber turns --project scriber --json | jq '.[0].p95_duration_ms'
+scriber stats --turns --project scriber --json | jq '.[0].p95_duration_ms'
 
 # Every PR this month
-scriber prs --json \
+scriber stats --prs --json \
   | jq --arg m "$(date +%Y-%m)" '.[] | select(.timestamp | startswith($m))'
 ```
 
@@ -51,7 +51,7 @@ Single object. Keys: `total_sessions`, `sessions_today`,
 `total_cache_read_tokens`, `total_tokens`, `thinking_block_count`,
 `avg_turn_duration_ms`, `pr_count`, `files_modified_count`, `top_projects`,
 `top_tools`, `top_stop_reasons`, `model_distribution`, `most_recent`. See
-[`summary`](/commands/summary) for the full shape.
+[`stats`](/commands/stats) for the full shape.
 
 When invoked with `--plan flat-monthly:USD`, `summary --json` is **additive**:
 the historical `total_cost_usd` and `cost_this_week_usd` keys are still

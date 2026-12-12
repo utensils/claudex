@@ -4,8 +4,8 @@ use anyhow::Result;
 use chrono::{DateTime, Datelike, Duration, Local, Utc};
 
 use crate::cli::ResolvedFilter;
+use crate::commands::open_fresh_index;
 use crate::ui;
-use scriber::index::IndexStore;
 use scriber::parser::parse_session;
 use scriber::plan::Plan;
 use scriber::providers::enabled_default;
@@ -14,16 +14,15 @@ use scriber::time_utils::local_day_start_ms;
 use scriber::types::{ModelPricing, TokenUsage};
 
 pub fn run(json: bool, no_index: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
-    if !no_index && let Ok(()) = run_indexed(json, plan, filter) {
-        return Ok(());
+    if no_index {
+        return run_from_files(json, plan, filter);
     }
-    run_from_files(json, plan, filter)
+    run_indexed(json, plan, filter)
 }
 
 fn run_indexed(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let idx = open_fresh_index(&providers)?;
     let data = idx.query_summary(filter)?;
 
     if json {

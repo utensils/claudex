@@ -2,7 +2,6 @@ use anyhow::Result;
 
 use crate::cli::ResolvedFilter;
 use crate::ui;
-use scriber::index::IndexStore;
 use scriber::providers::enabled_default;
 use scriber::store::short_name;
 
@@ -11,8 +10,7 @@ pub fn run(project: Option<&str>, limit: usize, json: bool, filter: &ResolvedFil
         .into_iter()
         .filter(|p| filter.includes_provider(p.id()))
         .collect();
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let mut idx = crate::commands::open_fresh_index(&providers)?;
     idx.ensure_pr_links_fresh(&providers)?;
 
     let rows = idx.query_pr_links(project, filter, limit)?;

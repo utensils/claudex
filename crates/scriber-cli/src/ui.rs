@@ -476,51 +476,47 @@ mod tests {
     }
 
     #[test]
-    fn apply_color_choice_always_on() {
-        apply_color_choice(ColorChoice::Always);
-        assert!(color_on() || !color_on()); // idempotent — may already be set by a prior test
+    fn spans_providers_detects_single_vs_multiple() {
+        assert!(!spans_providers(std::iter::empty()));
+        assert!(!spans_providers(["claude"]));
+        assert!(!spans_providers(["claude", "claude"]));
+        assert!(spans_providers(["claude", "antigravity"]));
+        assert!(spans_providers(["codex", "codex", "cursor"]));
     }
 
     #[test]
-    fn color_choice_never_strips_output() {
-        // Work around the OnceLock: call the formatters under both paths by
-        // checking that helpers never panic regardless of color state.
-        let _ = project("x");
-        let _ = session_id("abc");
-        let _ = timestamp("2026-04-18");
-        let _ = tool_name("Bash");
-        let _ = model_name("claude-opus-4-6");
-        let _ = role("user");
-        let _ = section_title("Stats");
-        let _ = emphasis("42");
-        let _ = match_highlight("hit");
-        let _ = banner("──");
-        let _ = level_error("err");
-        let _ = level_warn("warn");
-        let _ = level_debug("dbg");
-        let _ = record_type("user");
-        let _ = record_type("assistant");
-        let _ = record_type("system");
-        let _ = record_type("other");
-        let _ = classify_text_line("ERROR: x");
-        let _ = classify_text_line("warn");
-        let _ = classify_text_line("tool_use");
-        let _ = classify_text_line("debug");
-        let _ = classify_text_line("plain");
-        let _ = cost(12.34);
-        let _ = count(5);
+    fn cell_builders_render_expected_text() {
+        let mut t = table();
+        t.set_header(header([
+            "Provider", "Project", "Model", "Tool", "Count", "Cost",
+        ]));
+        t.add_row([
+            cell_provider("antigravity"),
+            cell_project("/Users/x/foo"),
+            cell_model("Opus"),
+            cell_tool("Bash"),
+            cell_count(1_234),
+            cell_cost(1_234.56),
+        ]);
+        let rendered = format!("{t}");
+        assert!(rendered.contains("antigravity"));
+        assert!(rendered.contains("/Users/x/foo"));
+        assert!(rendered.contains("Opus"));
+        assert!(rendered.contains("Bash"));
+        assert!(rendered.contains("1,234"));
+        assert!(rendered.contains("$1,234.56"));
     }
 
     #[test]
-    fn cell_builders_produce_cells() {
-        // Just exercise the constructors — comfy-table internals do the rest.
-        let _ = cell_project("/Users/x/foo");
-        let _ = cell_cost(1_234.56);
-        let _ = cell_count(1_234);
-        let _ = cell_model("Opus");
-        let _ = cell_tool("Bash");
-        let _ = cell_dim("dim");
-        let _ = cell_plain("plain");
+    fn palette_and_log_helpers_preserve_input_text() {
+        assert!(project("myproj").contains("myproj"));
+        assert!(session_id("abc12345").contains("abc12345"));
+        assert!(record_type("user").contains("user"));
+        assert!(record_type("assistant").contains("assistant"));
+        assert!(classify_text_line("ERROR: boom").contains("ERROR: boom"));
+        assert!(classify_text_line("plain text").contains("plain text"));
+        assert!(cost(12.34).contains("$12.34"));
+        assert_eq!(count(12_345), "12,345");
     }
 
     #[test]

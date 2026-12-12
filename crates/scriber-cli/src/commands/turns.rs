@@ -3,14 +3,12 @@ use anyhow::Result;
 use crate::cli::ResolvedFilter;
 use crate::commands::sessions::format_duration;
 use crate::ui;
-use scriber::index::IndexStore;
 use scriber::providers::enabled_default;
 use scriber::store::short_name;
 
 pub fn run(project: Option<&str>, limit: usize, json: bool, filter: &ResolvedFilter) -> Result<()> {
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let idx = crate::commands::open_fresh_index(&providers)?;
 
     let rows = idx.query_turn_stats(project, filter, limit)?;
 

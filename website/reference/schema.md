@@ -183,7 +183,7 @@ runs a migration ladder of guarded `ALTER TABLE ADD COLUMN` steps — it never
 drops tables, because the index retains sessions that have left disk and those
 rows can't be rebuilt. Add a column to the `CREATE TABLE IF NOT EXISTS` block
 **and** an additive migration step, then bump the version. The only destructive
-path is `scriber index --force`.
+path is `scriber sync --rebuild`.
 
 Cost values are versioned separately by `pricing_revision`: when the rate card
 (`ModelPricing::for_model`) changes, that constant is bumped and the next open

@@ -334,7 +334,7 @@ the rate card changes. On the next run after an upgrade, scriber reprices every
 so the one-off pass runs exactly once. `provider` rows are never touched, so
 provider-billed figures (including `$0` local models) are preserved.
 
-This is the non-destructive counterpart to `scriber index --force`: that command
+This is the non-destructive counterpart to `scriber sync --rebuild`: that command
 deletes and rebuilds from disk and so **cannot** recover archived/retained
 sessions, whereas the reprice updates retained rows too. No action is required —
 new and existing indexes converge on the same rates automatically.

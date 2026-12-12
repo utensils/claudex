@@ -2,22 +2,41 @@
 
 pub const FILTER_FORMATS: &str = "\
 Accepted filter formats:
-  --since/--until: YYYY-MM-DD, RFC3339, or a relative span like 7d, 12h, 2w, 30m
-  --provider: claude, codex, copilot, copilot-vscode, pi, openclaw (repeat the flag or comma-separate values)
-  --model: substring match, for example opus or gpt-5";
+  --since/--until: YYYY-MM-DD, RFC3339, today/yesterday/mtd, or a span like 7d, 12h, 2w, 1mo
+  --provider: claude, codex, copilot, copilot-vscode, openclaw, pi, omp, gemini, opencode,
+              cline, roo, antigravity, cursor, goose, zed, kilo, droid, kiro, vibe, crush,
+              openhands (repeatable or comma-separated)
+  --model: substring match, for example opus, sonnet, gpt-6, or gemini-4";
+
+pub const ROOT_EXAMPLES: &str = "\
+Examples:
+  scriber                              # Instant 7-day executive dashboard
+  scriber projects --worktrees         # Canonical repos with rolled-up worktrees
+  scriber cost --by model --since 30d  # Spend & tokens by model
+  scriber cost --budget 250            # Monthly budget pacing
+  scriber search \"migration\" -l 10     # Full-text search across all 21 providers
+  scriber stats --prs --since 30d      # Sessions linked to GitHub PRs
+  scriber sync --status                # Read-only provider & index health";
+
+pub const PROJECTS_EXAMPLES: &str = "\
+Examples:
+  scriber projects
+  scriber projects --worktrees --since 30d
+  scriber projects --project scriber --worktrees
+  scriber projects --provider claude,codex,antigravity --json";
 
 pub const SESSIONS_EXAMPLES: &str = "\
 Examples:
   scriber sessions --since 7d
-  scriber sessions --provider claude,codex --limit 10
+  scriber sessions --provider claude,codex,antigravity --limit 10
   scriber sessions --project scriber --file src/main.rs";
 
-pub const COST_EXAMPLES: &str = "\
+pub const SHOW_EXAMPLES: &str = "\
 Examples:
-  scriber cost --since 30d
-  scriber cost --per-session --provider codex --model gpt-5
-  scriber cost --provider copilot --since 30d
-  scriber cost --project scriber --json";
+  scriber show abc12345
+  scriber show abc12345 --messages
+  scriber show scriber --project utensils --provider antigravity
+  scriber show abc12345 --json";
 
 pub const SEARCH_EXAMPLES: &str = "\
 Examples:
@@ -26,11 +45,54 @@ Examples:
   scriber search \"migration\" --role assistant --tool Bash --context 1
   scriber search \"todo\" --project scriber --file src/ --json";
 
-pub const TOOLS_EXAMPLES: &str = "\
+pub const COST_EXAMPLES: &str = "\
+Accepted --by values:
+  project (default), model, provider, session, day, week
+
 Examples:
-  scriber tools --since 2w
-  scriber tools --per-session --provider claude
-  scriber tools --model opus --limit 15";
+  scriber cost --since 30d
+  scriber cost --by model --since 30d
+  scriber cost --by provider --json
+  scriber cost --by session --provider codex --model gpt-5
+  scriber cost --by week --limit 12
+  scriber cost --budget 250
+  scriber cost --plan flat-monthly:250";
+
+pub const STATS_EXAMPLES: &str = "\
+Views (default: overall summary):
+  --tools       Tool call frequencies (combine with --per-session)
+  --files       Most frequently modified files (filter with --path)
+  --prs         Sessions linked to GitHub pull requests
+  --turns       Per-turn duration percentiles (avg, p50, p95, max)
+  --timeline    Daily usage trend (add --weekly for weekly buckets)
+  --activity    Recent sessions, PRs, hot files, and slowest projects
+
+Examples:
+  scriber stats
+  scriber stats --plan flat-monthly:250
+  scriber stats --tools --since 2w
+  scriber stats --files --path src/ --project scriber
+  scriber stats --prs --since 30d --json
+  scriber stats --timeline --weekly --limit 12
+  scriber stats --activity --since 24h";
+
+pub const EXPORT_EXAMPLES: &str = "\
+Accepted formats:
+  --format markdown (default)
+  --format json (or --json)
+
+Examples:
+  scriber export abc12345
+  scriber export scriber --json --output session.json
+  scriber export abc12345 --project utensils";
+
+pub const SYNC_EXAMPLES: &str = "\
+Examples:
+  scriber sync
+  scriber sync --status
+  scriber sync --status --deep --json
+  scriber sync --prune 180 --vacuum
+  scriber sync --rebuild";
 
 pub const WATCH_HELP: &str = "\
 By default watches ~/.scriber/debug/latest.log. Claude Code does not
@@ -47,89 +109,6 @@ Examples:
   scriber watch --follow /tmp/my-claude.log
   scriber watch --raw";
 
-pub const SUMMARY_EXAMPLES: &str = "\
-Accepted values:
-  --plan api
-  --plan flat-monthly:USD, for example flat-monthly:250
-
-Examples:
-  scriber summary
-  scriber summary --provider openclaw --json
-  scriber summary --plan flat-monthly:250
-  scriber summary --json";
-
-pub const SESSION_EXAMPLES: &str = "\
-Examples:
-  scriber session abc12345
-  scriber session scriber --project utensils
-  scriber session abc12345 --json";
-
-pub const EXPORT_EXAMPLES: &str = "\
-Accepted values:
-  --format markdown
-  --format json
-
-Examples:
-  scriber export abc12345
-  scriber export scriber --format json --output session.json
-  scriber export abc12345 --project utensils";
-
-pub const INDEX_EXAMPLES: &str = "\
-Examples:
-  scriber index
-  scriber index --status
-  scriber index --prune-retained-days 180 --vacuum
-  scriber index --force";
-
-pub const PROVIDERS_EXAMPLES: &str = "\
-Examples:
-  scriber providers
-  scriber providers --json
-  scriber providers --deep
-  scriber providers --provider codex,openclaw";
-
-pub const TIMELINE_EXAMPLES: &str = "\
-Examples:
-  scriber timeline --since 30d
-  scriber timeline --weekly --limit 12
-  scriber timeline --provider codex --json";
-
-pub const BUDGET_EXAMPLES: &str = "\
-Examples:
-  scriber budget --monthly 250
-  scriber budget --monthly 50 --provider codex --json
-  scriber budget --monthly 250 --since 30d";
-
-pub const ACTIVITY_EXAMPLES: &str = "\
-Examples:
-  scriber activity --since 24h
-  scriber activity --limit 10
-  scriber activity --provider claude,codex --json";
-
-pub const TURNS_EXAMPLES: &str = "\
-Examples:
-  scriber turns --since 7d
-  scriber turns --provider claude --limit 10
-  scriber turns --project scriber --json";
-
-pub const PRS_EXAMPLES: &str = "\
-Examples:
-  scriber prs --since 30d
-  scriber prs --project scriber
-  scriber prs --provider claude --json";
-
-pub const FILES_EXAMPLES: &str = "\
-Examples:
-  scriber files --since 14d
-  scriber files --path src/ --project scriber
-  scriber files --provider claude,codex --json";
-
-pub const MODELS_EXAMPLES: &str = "\
-Examples:
-  scriber models --since 7d
-  scriber models --provider claude,codex
-  scriber models --model opus --json";
-
 pub const UPDATE_HELP: &str = "\
 Upgrade scriber in place when installed by install.sh. For other install
 sources the command prints the right upgrade recipe and exits:
@@ -144,8 +123,9 @@ this command does not hit api.github.com and cannot be rate-limited.
 
 Examples:
   scriber update --check
+  scriber update --check --json
   scriber update
-  scriber update --version v0.2.0 --force";
+  scriber update --version v0.17.0 --force";
 
 pub const COMPLETIONS_HELP: &str = "\
 Accepted shells:
@@ -159,46 +139,40 @@ Examples:
 pub const SKILLS_EXAMPLES: &str = "\
 Examples:
   scriber skills generate
-  scriber skills install --global --target codex
-  scriber skills generate --target claude-code,agents-md --force";
+  scriber skills install --global --target agents
+  scriber skills generate --target claude-code,antigravity,cursor --force";
 
 pub const SKILLS_GENERATE_EXAMPLES: &str = "\
 Accepted targets:
-  claude-code, codex, pi, openclaw, agents-md, plugin, all
+  claude-code, agents (alias: codex), antigravity, gemini, opencode,
+  copilot, cursor, omp, pi, openclaw, agents-md, plugin, all
 
 Examples:
   scriber skills generate
-  scriber skills generate --target codex --dir .
-  scriber skills generate --target claude-code,agents-md --force";
+  scriber skills generate --target agents --dir .
+  scriber skills generate --target claude-code,antigravity,agents-md --force";
 
 pub const SKILLS_INSTALL_EXAMPLES: &str = "\
 Accepted targets:
-  claude-code, codex, pi, openclaw, agents-md, plugin, all
+  claude-code, agents (alias: codex), antigravity, gemini, opencode,
+  copilot, cursor, omp, pi, openclaw, agents-md, plugin, all
 
 Examples:
   scriber skills install
-  scriber skills install --global --target codex
+  scriber skills install --global --target antigravity
   scriber skills install --target claude-code --force";
 
 pub fn examples_for_bin(bin: &str) -> Option<&'static str> {
     match bin.strip_prefix("scriber ").unwrap_or(bin) {
+        "projects" => Some(PROJECTS_EXAMPLES),
         "sessions" => Some(SESSIONS_EXAMPLES),
-        "cost" => Some(COST_EXAMPLES),
+        "show" => Some(SHOW_EXAMPLES),
         "search" => Some(SEARCH_EXAMPLES),
-        "tools" => Some(TOOLS_EXAMPLES),
-        "watch" => Some(WATCH_HELP),
-        "summary" => Some(SUMMARY_EXAMPLES),
-        "session" => Some(SESSION_EXAMPLES),
+        "cost" => Some(COST_EXAMPLES),
+        "stats" => Some(STATS_EXAMPLES),
         "export" => Some(EXPORT_EXAMPLES),
-        "index" => Some(INDEX_EXAMPLES),
-        "providers" => Some(PROVIDERS_EXAMPLES),
-        "timeline" => Some(TIMELINE_EXAMPLES),
-        "budget" => Some(BUDGET_EXAMPLES),
-        "activity" => Some(ACTIVITY_EXAMPLES),
-        "turns" => Some(TURNS_EXAMPLES),
-        "prs" => Some(PRS_EXAMPLES),
-        "files" => Some(FILES_EXAMPLES),
-        "models" => Some(MODELS_EXAMPLES),
+        "sync" => Some(SYNC_EXAMPLES),
+        "watch" => Some(WATCH_HELP),
         "update" => Some(UPDATE_HELP),
         "completions" => Some(COMPLETIONS_HELP),
         "skills" => Some(SKILLS_EXAMPLES),
@@ -211,18 +185,7 @@ pub fn examples_for_bin(bin: &str) -> Option<&'static str> {
 pub fn uses_shared_filters(bin: &str) -> bool {
     matches!(
         bin.strip_prefix("scriber ").unwrap_or(bin),
-        "sessions"
-            | "cost"
-            | "search"
-            | "tools"
-            | "turns"
-            | "prs"
-            | "files"
-            | "models"
-            | "providers"
-            | "timeline"
-            | "budget"
-            | "activity"
+        "projects" | "sessions" | "search" | "cost" | "stats" | "sync"
     )
 }
 

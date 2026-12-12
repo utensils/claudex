@@ -1,11 +1,9 @@
 //! Unit tests for the skill templates: per-flavor frontmatter, the idempotency
-//! markers, and the plugin manifest. End-to-end generate/install behavior (file
-//! writing, AGENTS.md splicing, drift vs the committed skill) is covered in
-//! cli_tests.rs through the compiled binary.
+//! markers, agent guardrails, and the plugin manifest.
 
 use scriber_cli::skill::templates::{self, Flavor};
 
-const CL: &str = "- `scriber sessions` — List sessions";
+const CL: &str = "- `scriber sessions` — Browse and filter coding sessions";
 
 #[test]
 fn claude_code_frontmatter_has_allowed_tools_and_hint() {
@@ -15,14 +13,15 @@ fn claude_code_frontmatter_has_allowed_tools_and_hint() {
     assert!(md.contains("argument-hint:"));
     assert!(md.contains("license: MIT"));
     assert!(md.contains(CL), "body carries the command list");
+    assert!(md.contains("Agent Guardrails"));
+    assert!(md.contains("21 coding-agent harnesses"));
 }
 
 #[test]
-fn codex_frontmatter_is_minimal() {
-    let md = templates::skill_md(Flavor::Codex, CL);
+fn agent_skills_frontmatter_is_minimal() {
+    let md = templates::skill_md(Flavor::AgentSkills, CL);
     assert!(md.contains("name: scriber"));
     assert!(md.contains("description:"));
-    // Codex gets the minimal Agent Skills subset — no Claude-specific keys.
     assert!(!md.contains("allowed-tools"));
     assert!(!md.contains("argument-hint"));
 }
@@ -39,8 +38,9 @@ fn openclaw_frontmatter_is_agent_skills_compatible() {
     let md = templates::skill_md(Flavor::OpenClaw, CL);
     assert!(md.contains("name: scriber"));
     assert!(md.contains("OpenClaw"));
-    assert!(md.contains("Provider/date/model filters work on indexed reporting commands"));
-    assert!(md.contains("Use `--no-index` only for Claude transcript recovery/debugging."));
+    assert!(md.contains("Antigravity"));
+    assert!(md.contains("Cursor"));
+    assert!(md.contains("Never run `scriber watch`"));
     assert!(!md.contains("allowed-tools"));
     assert!(!md.contains("argument-hint"));
 }

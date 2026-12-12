@@ -4,32 +4,63 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 
-use crate::commands::sessions::format_duration;
+use crate::commands::open_fresh_index;
 use crate::ui;
 use scriber::index::{
-    IndexStore, SessionDetail, SessionModelUsageRow, StopReasonRow, ToolRow, TurnStatsRow,
+    IndexStore, SessionDetail, SessionModelUsageRow, StopReasonRow, StoredMessage, ToolRow,
+    TurnStatsRow,
 };
 use scriber::parser::{ModelSessionStats, SessionStats, parse_session};
 use scriber::providers::enabled_default;
-use scriber::stats::percentile_sorted;
+use scriber::stats::{format_duration, percentile_sorted};
 use scriber::store::{
     SessionStore, decode_project_name, display_project_name, find_matching_sessions, short_name,
     subagent_transcripts_for,
 };
 use scriber::types::ModelPricing;
 
-pub fn run(selector: &str, project_filter: Option<&str>, json: bool, no_index: bool) -> Result<()> {
-    if !no_index {
+pub struct ShowOptions<'a> {
+    pub selector: &'a str,
+    pub project_filter: Option<&'a str>,
+    pub provider_filter: Option<&'a str>,
+    pub messages: bool,
+    pub json: bool,
+    pub no_index: bool,
+}
+
+pub fn run_show(opts: ShowOptions<'_>) -> Result<()> {
+    if opts.no_index {
+        if opts.provider_filter.is_some_and(|p| p != "claude") {
+            bail!(
+                "--no-index only scans Claude transcripts; remove --no-index to use indexed provider data, or use --provider claude"
+            );
+        }
+        if opts.messages {
+            bail!("--messages requires the index; remove --no-index");
+        }
+    } else {
         let providers = enabled_default()?;
-        let mut idx = IndexStore::open()?;
-        idx.ensure_fresh(&providers)?;
-        if let Some(detail) = resolve_indexed_session(&idx, selector, project_filter)? {
-            return render_indexed(detail, json);
+        let idx = open_fresh_index(&providers)?;
+        if let Some((rowid, detail)) = resolve_indexed_session(
+            &idx,
+            opts.selector,
+            opts.project_filter,
+            opts.provider_filter,
+        )? {
+            let msgs = if opts.messages {
+                Some(idx.query_session_messages(rowid)?)
+            } else {
+                None
+            };
+            return render_indexed(detail, msgs.as_deref(), opts.json);
+        }
+        if opts.provider_filter.is_some_and(|p| p != "claude") || opts.messages {
+            bail!("no sessions found matching {:?}", opts.selector);
         }
     }
 
     let store = SessionStore::new()?;
-    let (project_raw, path) = resolve_one_session(&store, selector, project_filter)?;
+    let (project_raw, path) = resolve_one_session(&store, opts.selector, opts.project_filter)?;
     let project = display_project_name(&decode_project_name(&project_raw));
 
     let mut stats = parse_session(&path)?;
@@ -59,17 +90,39 @@ pub fn run(selector: &str, project_filter: Option<&str>, json: bool, no_index: b
         stats,
         parent_model_label,
         &subagent_files,
-        json,
+        opts.json,
     )
 }
 
-fn render_indexed(detail: SessionDetail, json: bool) -> Result<()> {
+fn render_indexed(
+    detail: SessionDetail,
+    messages: Option<&[StoredMessage]>,
+    json: bool,
+) -> Result<()> {
     if json {
-        println!("{}", serde_json::to_string_pretty(&indexed_json(&detail))?);
+        let mut out = indexed_json(&detail);
+        if let Some(msgs) = messages {
+            out["messages"] = serde_json::json!(
+                msgs.iter()
+                    .map(|m| {
+                        serde_json::json!({
+                            "role": m.message_type,
+                            "content": m.content,
+                            "timestamp": m
+                                .timestamp_ms
+                                .and_then(DateTime::from_timestamp_millis)
+                                .map(|d| d.to_rfc3339()),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            );
+        }
+        println!("{}", serde_json::to_string_pretty(&out)?);
         return Ok(());
     }
 
     section("Overview");
+    println!("  Provider:     {}", detail.provider);
     println!("  Project:      {}", ui::project(&detail.project));
     println!("  File:         {}", detail.file_path);
     println!(
@@ -150,6 +203,25 @@ fn render_indexed(detail: SessionDetail, json: bool) -> Result<()> {
     print_attachments_indexed(&detail.attachments);
     print_permission_changes_indexed(&detail.permission_changes);
     print_subagents(&detail.subagent_files);
+
+    if let Some(msgs) = messages {
+        section("Messages");
+        if msgs.is_empty() {
+            println!("  (none)");
+        } else {
+            for m in msgs {
+                let ts = m
+                    .timestamp_ms
+                    .and_then(DateTime::from_timestamp_millis)
+                    .map(|d| format!(" [{}]", d.format("%H:%M:%S")))
+                    .unwrap_or_default();
+                println!("  {}{}", ui::role(&m.message_type), ui::timestamp(&ts));
+                for line in m.content.lines() {
+                    println!("    {line}");
+                }
+            }
+        }
+    }
 
     println!();
     Ok(())
@@ -287,8 +359,12 @@ fn resolve_indexed_session(
     idx: &IndexStore,
     selector: &str,
     project_filter: Option<&str>,
-) -> Result<Option<SessionDetail>> {
-    let matches = idx.query_session_matches(selector, project_filter)?;
+    provider_filter: Option<&str>,
+) -> Result<Option<(i64, SessionDetail)>> {
+    let mut matches = idx.query_session_matches(selector, project_filter)?;
+    if let Some(prov) = provider_filter {
+        matches.retain(|row| row.provider == prov);
+    }
     let selected = match matches.as_slice() {
         [] => return Ok(None),
         [single] => single,
@@ -310,7 +386,9 @@ fn resolve_indexed_session(
             )
         }
     };
-    idx.query_session_detail(&selected.file_path)
+    Ok(idx
+        .query_session_detail(&selected.file_path)?
+        .map(|detail| (selected.rowid, detail)))
 }
 
 fn indexed_json(detail: &SessionDetail) -> serde_json::Value {

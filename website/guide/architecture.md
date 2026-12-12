@@ -61,12 +61,12 @@ scriber is a Cargo workspace:
 triggers an incremental sync only if the last sync is older than five minutes.
 That's enough to feel fresh without re-scanning on every shell invocation.
 
-Force an update: `scriber index`
-Force a full rebuild: `scriber index --force`
+Force an update: `scriber sync`
+Force a full rebuild: `scriber sync --rebuild`
 
 ### Providers are first-class; filtering happens at query time
 
-All eleven providers flow through the same `IndexStore` pipeline. `ensure_fresh`
+All 21 providers flow through the same `IndexStore` pipeline. `ensure_fresh`
 / `sync` / `force_rebuild` take `&[Provider]`, and reports span every provider
 whose data root exists. `--provider` narrows at query time — the index always
 holds everything available, so switching providers never re-syncs.
@@ -75,7 +75,7 @@ holds everything available, so switching providers never re-syncs.
 
 A session whose source file is archived or deleted is **soft-deleted** (flagged
 `present_on_disk = 0`, `archived_at` stamped) and retained with its derived rows
-and FTS content. The only destructive path is `scriber index --force`. Each
+and FTS content. The only destructive path is `scriber sync --rebuild`. Each
 provider's sync is scoped (`WHERE provider = ?`) so one provider's sync never
 archives another's rows.
 

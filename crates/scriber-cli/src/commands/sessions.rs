@@ -2,10 +2,11 @@ use anyhow::Result;
 use chrono::DateTime;
 
 use crate::cli::ResolvedFilter;
+use crate::commands::open_fresh_index;
 use crate::ui;
-use scriber::index::IndexStore;
 use scriber::parser::parse_session;
 use scriber::providers::enabled_default;
+pub use scriber::stats::format_duration;
 use scriber::store::{SessionStore, decode_project_name, display_project_name, short_name};
 use scriber::types::SessionInfo;
 
@@ -17,10 +18,10 @@ pub fn run(
     no_index: bool,
     filter: &ResolvedFilter,
 ) -> Result<()> {
-    if !no_index && let Ok(()) = run_indexed(project, file, limit, json, filter) {
-        return Ok(());
+    if no_index {
+        return run_from_files(project, file, limit, json, filter);
     }
-    run_from_files(project, file, limit, json, filter)
+    run_indexed(project, file, limit, json, filter)
 }
 
 fn run_indexed(
@@ -31,8 +32,7 @@ fn run_indexed(
     filter: &ResolvedFilter,
 ) -> Result<()> {
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let idx = open_fresh_index(&providers)?;
     let rows = idx.query_sessions(project, file, filter, limit)?;
 
     if json {
@@ -207,43 +207,4 @@ fn run_from_files(
     }
     println!("{table}");
     Ok(())
-}
-
-pub fn format_duration(ms: u64) -> String {
-    if ms == 0 {
-        return "-".to_string();
-    }
-    let secs = ms / 1000;
-    if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3600 {
-        format!("{}m{}s", secs / 60, secs % 60)
-    } else {
-        format!("{}h{}m", secs / 3600, (secs % 3600) / 60)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn duration_zero() {
-        assert_eq!(format_duration(0), "-");
-    }
-
-    #[test]
-    fn duration_seconds() {
-        assert_eq!(format_duration(45_000), "45s");
-    }
-
-    #[test]
-    fn duration_minutes() {
-        assert_eq!(format_duration(90_000), "1m30s");
-    }
-
-    #[test]
-    fn duration_hours() {
-        assert_eq!(format_duration(3_661_000), "1h1m");
-    }
 }

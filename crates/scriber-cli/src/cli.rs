@@ -157,8 +157,21 @@ pub struct SkillArgs {
 pub enum SkillTarget {
     /// Claude Code — `.claude/skills/scriber/SKILL.md`
     ClaudeCode,
-    /// OpenAI Codex — `.agents/skills/scriber/SKILL.md`
-    Codex,
+    /// Shared Agent Skills directory (Codex, Antigravity, OpenCode) — `.agents/skills/scriber/SKILL.md`
+    #[value(alias = "codex")]
+    Agents,
+    /// Antigravity / Gemini CLI — `.gemini/skills/scriber/SKILL.md`
+    #[value(alias = "gemini")]
+    Antigravity,
+    /// OpenCode — `.opencode/skills/scriber/SKILL.md`
+    #[value(name = "opencode")]
+    OpenCode,
+    /// GitHub Copilot — `.github/skills/scriber/SKILL.md` (or `~/.copilot/skills/` with `--global`)
+    Copilot,
+    /// Cursor — `.cursor/skills/scriber/SKILL.md`
+    Cursor,
+    /// OMP — `.omp/agent/skills/scriber/SKILL.md`
+    Omp,
     /// Pi — `.pi/skills/scriber/SKILL.md`
     Pi,
     /// OpenClaw — `skills/scriber/SKILL.md` or `$OPENCLAW_STATE_DIR/skills/scriber/SKILL.md`
@@ -168,7 +181,7 @@ pub enum SkillTarget {
     AgentsMd,
     /// Claude Code plugin — `.claude-plugin/plugin.json` + skill
     Plugin,
-    /// Expand to claude-code + codex + pi + openclaw + agents-md
+    /// Expand to claude-code + agents + antigravity + pi + openclaw + agents-md
     All,
 }
 

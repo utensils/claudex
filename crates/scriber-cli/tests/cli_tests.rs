@@ -248,7 +248,7 @@ fn codex_sessions_appear_in_unified_index() {
 #[test]
 fn codex_cost_uses_last_cumulative_tokens_and_gpt_pricing() {
     let home = fixture_home_with_codex();
-    let out = run(home.path(), &["cost", "--per-session", "--json"]);
+    let out = run(home.path(), &["cost", "--by", "session", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let rows = json_of(&out);
     let codex = rows
@@ -303,7 +303,7 @@ fn astra_codex_cost_and_family() {
             .iter()
             .any(|m| m == "Astra")
     );
-    let out = run(home.path(), &["models"]);
+    let out = run(home.path(), &["cost", "--by", "model"]);
     assert!(out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("Astra"));
 }
@@ -311,7 +311,7 @@ fn astra_codex_cost_and_family() {
 #[test]
 fn codex_session_drilldown_resolves_indexed_id() {
     let home = fixture_home_with_codex();
-    let out = run(home.path(), &["session", "codex-a", "--json"]);
+    let out = run(home.path(), &["show", "codex-a", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let v = json_of(&out);
     assert_eq!(v["session_id"].as_str(), Some("codex-a"));
@@ -326,7 +326,7 @@ fn codex_session_drilldown_resolves_indexed_id() {
 #[test]
 fn indexed_session_drilldown_renders_text_metadata() {
     let home = fixture_home_with_codex();
-    let out = run(home.path(), &["session", "codex-a"]);
+    let out = run(home.path(), &["show", "codex-a"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let s = stdout_of(&out);
     assert!(s.contains("Overview"), "overview section missing: {s}");
@@ -390,7 +390,14 @@ fn openclaw_sessions_appear_in_unified_index_with_embedded_cost() {
     let home = fixture_home_with_openclaw();
     let out = run(
         home.path(),
-        &["cost", "--per-session", "--provider", "openclaw", "--json"],
+        &[
+            "cost",
+            "--by",
+            "session",
+            "--provider",
+            "openclaw",
+            "--json",
+        ],
     );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let rows = json_of(&out);
@@ -420,13 +427,16 @@ fn openclaw_search_session_tools_and_prs_work() {
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     assert!(!json_of(&out).as_array().unwrap().is_empty());
 
-    let out = run(home.path(), &["session", "sess-open", "--json"]);
+    let out = run(home.path(), &["show", "sess-open", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let session = json_of(&out);
     assert_eq!(session["provider"].as_str(), Some("openclaw"));
     assert_eq!(session["cost_usd"].as_f64(), Some(0.33));
 
-    let out = run(home.path(), &["tools", "--provider", "openclaw", "--json"]);
+    let out = run(
+        home.path(),
+        &["stats", "--tools", "--provider", "openclaw", "--json"],
+    );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     assert!(
         json_of(&out)
@@ -436,7 +446,10 @@ fn openclaw_search_session_tools_and_prs_work() {
             .any(|r| r["tool"] == "bash")
     );
 
-    let out = run(home.path(), &["prs", "--provider", "openclaw", "--json"]);
+    let out = run(
+        home.path(),
+        &["stats", "--prs", "--provider", "openclaw", "--json"],
+    );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     assert!(
         json_of(&out)
@@ -450,10 +463,7 @@ fn openclaw_search_session_tools_and_prs_work() {
 #[test]
 fn summary_accepts_openclaw_provider_filter() {
     let home = fixture_home_with_openclaw();
-    let out = run(
-        home.path(),
-        &["summary", "--provider", "openclaw", "--json"],
-    );
+    let out = run(home.path(), &["stats", "--provider", "openclaw", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let summary = json_of(&out);
     assert_eq!(summary["total_sessions"].as_i64(), Some(2));
@@ -627,7 +637,7 @@ fn skills_command_list_includes_skills_itself() {
     // The command list is clap-derived, so every subcommand appears.
     assert!(md.contains("`scriber sessions`"));
     assert!(md.contains("`scriber skills`"));
-    assert!(md.contains("Claude Code, Codex, Pi, or OpenClaw"));
+    assert!(md.contains("`scriber projects`"));
     assert!(md.contains("`scriber cost`"));
 }
 
@@ -732,7 +742,7 @@ fn model_filter_matches_mixed_model_sessions() {
     for needle in ["opus", "sonnet"] {
         let out = run(
             home.path(),
-            &["cost", "--per-session", "--model", needle, "--json"],
+            &["cost", "--by", "session", "--model", needle, "--json"],
         );
         assert!(out.status.success(), "stderr: {}", stderr_of(&out));
         let rows = json_of(&out);
@@ -747,7 +757,7 @@ fn model_filter_matches_mixed_model_sessions() {
     // A model nobody used matches nothing.
     let out = run(
         home.path(),
-        &["cost", "--per-session", "--model", "gpt-5", "--json"],
+        &["cost", "--by", "session", "--model", "gpt-5", "--json"],
     );
     assert!(json_of(&out).as_array().unwrap().is_empty());
 }
@@ -835,7 +845,7 @@ fn json_always_carries_provider_key() {
     let home = fixture_home();
     for args in [
         vec!["sessions", "--json"],
-        vec!["cost", "--per-session", "--json"],
+        vec!["cost", "--by", "session", "--json"],
     ] {
         let out = run(home.path(), &args);
         let rows = json_of(&out);
@@ -888,7 +898,7 @@ fn fixture_home_with_pi() -> TempDir {
 #[test]
 fn pi_sessions_appear_in_unified_index_with_embedded_cost() {
     let home = fixture_home_with_pi();
-    let out = run(home.path(), &["cost", "--per-session", "--json"]);
+    let out = run(home.path(), &["cost", "--by", "session", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let rows = json_of(&out);
     let pi = rows
@@ -907,7 +917,7 @@ fn pi_sessions_appear_in_unified_index_with_embedded_cost() {
 #[test]
 fn pi_session_drilldown_resolves_indexed_id() {
     let home = fixture_home_with_pi();
-    let out = run(home.path(), &["session", "sess-pi", "--json"]);
+    let out = run(home.path(), &["show", "sess-pi", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let v = json_of(&out);
     assert_eq!(v["session_id"].as_str(), Some("sess-pi"));
@@ -1061,21 +1071,25 @@ fn no_index_search_facets_filter_file_scan() {
 #[test]
 fn provider_timeline_budget_and_activity_reports_emit_json() {
     let home = fixture_home_with_codex();
+    let synced = run(home.path(), &["sync"]);
+    assert!(synced.status.success(), "stderr: {}", stderr_of(&synced));
 
-    let providers = run(home.path(), &["providers", "--json"]);
+    let providers = run(home.path(), &["sync", "--status", "--json"]);
     assert!(
         providers.status.success(),
         "stderr: {}",
         stderr_of(&providers)
     );
-    let providers_json = json_of(&providers).as_array().unwrap().clone();
+    let status_doc = json_of(&providers);
+    let providers_json = status_doc["providers"].as_array().unwrap().clone();
     assert!(providers_json.iter().any(|r| r["provider"] == "codex"));
     assert!(providers_json.iter().all(|r| r["parse_failures"].is_null()));
 
     let providers_since = run(
         home.path(),
         &[
-            "providers",
+            "sync",
+            "--status",
             "--provider",
             "codex",
             "--since",
@@ -1088,12 +1102,18 @@ fn provider_timeline_budget_and_activity_reports_emit_json() {
         "stderr: {}",
         stderr_of(&providers_since)
     );
-    let providers_since_json = json_of(&providers_since).as_array().unwrap().clone();
+    let providers_since_json = json_of(&providers_since)["providers"]
+        .as_array()
+        .unwrap()
+        .clone();
     assert_eq!(providers_since_json.len(), 1);
     assert_eq!(providers_since_json[0]["provider"], "codex");
     assert_eq!(providers_since_json[0]["indexed_sessions"], 1);
 
-    let timeline = run(home.path(), &["timeline", "--json", "--limit", "2"]);
+    let timeline = run(
+        home.path(),
+        &["stats", "--timeline", "--json", "--limit", "2"],
+    );
     assert!(
         timeline.status.success(),
         "stderr: {}",
@@ -1102,7 +1122,7 @@ fn provider_timeline_budget_and_activity_reports_emit_json() {
     let timeline_json = json_of(&timeline).as_array().unwrap().clone();
     assert!(timeline_json.iter().any(|r| r.get("bucket").is_some()));
 
-    let budget = run(home.path(), &["budget", "--monthly", "250", "--json"]);
+    let budget = run(home.path(), &["cost", "--budget", "250", "--json"]);
     assert!(budget.status.success(), "stderr: {}", stderr_of(&budget));
     let budget_json = json_of(&budget);
     assert_eq!(budget_json["monthly_budget_usd"], 250.0);
@@ -1111,8 +1131,8 @@ fn provider_timeline_budget_and_activity_reports_emit_json() {
     let scoped_budget = run(
         home.path(),
         &[
-            "budget",
-            "--monthly",
+            "cost",
+            "--budget",
             "250",
             "--since",
             "2026-05-01",
@@ -1136,7 +1156,10 @@ fn provider_timeline_budget_and_activity_reports_emit_json() {
         scoped_budget_json["projected_month_end_usd"]
     );
 
-    let activity = run(home.path(), &["activity", "--json", "--limit", "2"]);
+    let activity = run(
+        home.path(),
+        &["stats", "--activity", "--json", "--limit", "2"],
+    );
     assert!(
         activity.status.success(),
         "stderr: {}",
@@ -1151,7 +1174,7 @@ fn provider_timeline_budget_and_activity_reports_emit_json() {
 fn provider_timeline_budget_and_activity_reports_render_text() {
     let home = fixture_home_with_codex();
 
-    let providers = run(home.path(), &["providers", "--deep"]);
+    let providers = run(home.path(), &["sync", "--status", "--deep"]);
     assert!(
         providers.status.success(),
         "stderr: {}",
@@ -1171,7 +1194,10 @@ fn provider_timeline_budget_and_activity_reports_render_text() {
         "missing codex row: {provider_text}"
     );
 
-    let timeline = run(home.path(), &["timeline", "--weekly", "--limit", "4"]);
+    let timeline = run(
+        home.path(),
+        &["stats", "--timeline", "--weekly", "--limit", "4"],
+    );
     assert!(
         timeline.status.success(),
         "stderr: {}",
@@ -1194,8 +1220,8 @@ fn provider_timeline_budget_and_activity_reports_render_text() {
     let budget = run(
         home.path(),
         &[
-            "budget",
-            "--monthly",
+            "cost",
+            "--budget",
             "250",
             "--since",
             "2026-05-01",
@@ -1214,18 +1240,18 @@ fn provider_timeline_budget_and_activity_reports_render_text() {
         "missing projected column: {budget_text}"
     );
 
-    let invalid_budget = run(home.path(), &["budget", "--monthly", "0"]);
+    let invalid_budget = run(home.path(), &["cost", "--budget", "0"]);
     assert!(
         !invalid_budget.status.success(),
         "zero monthly budget should fail"
     );
     assert!(
-        stderr_of(&invalid_budget).contains("--monthly must be greater than 0"),
+        stderr_of(&invalid_budget).contains("--budget must be greater than 0"),
         "missing validation message: {}",
         stderr_of(&invalid_budget)
     );
 
-    let activity = run(home.path(), &["activity", "--limit", "3"]);
+    let activity = run(home.path(), &["stats", "--activity", "--limit", "3"]);
     assert!(
         activity.status.success(),
         "stderr: {}",
@@ -1329,7 +1355,7 @@ fn cost_by_project_json() {
 #[test]
 fn cost_per_session_json() {
     let home = fixture_home();
-    let out = run(home.path(), &["cost", "--per-session", "--json"]);
+    let out = run(home.path(), &["cost", "--by", "session", "--json"]);
     assert!(out.status.success());
     let arr = json_of(&out).as_array().unwrap().clone();
     assert!(!arr.is_empty());
@@ -1370,7 +1396,7 @@ fn total_cost_figure(text: &str) -> String {
 fn cost_total_matches_models_and_is_limit_invariant() {
     let home = fixture_home();
 
-    let models = run(home.path(), &["models"]);
+    let models = run(home.path(), &["cost", "--by", "model"]);
     let cost_full = run(home.path(), &["cost"]);
     let cost_limited = run(home.path(), &["cost", "--limit", "1"]);
     assert!(models.status.success() && cost_full.status.success() && cost_limited.status.success());
@@ -1403,7 +1429,7 @@ fn cost_total_matches_models_and_is_limit_invariant() {
 fn cost_per_session_total_matches_by_project() {
     let home = fixture_home();
     let by_project = run(home.path(), &["cost"]);
-    let per_session = run(home.path(), &["cost", "--per-session"]);
+    let per_session = run(home.path(), &["cost", "--by", "session"]);
     assert!(by_project.status.success() && per_session.status.success());
 
     let ps_out = stdout_of(&per_session);
@@ -1464,12 +1490,12 @@ fn cost_json_has_no_totals_object() {
 #[test]
 fn parse_error_shows_scoped_usage_and_help_hint() {
     let home = fixture_home();
-    let out = run(home.path(), &["models", "--since"]);
+    let out = run(home.path(), &["cost", "--by", "model", "--since"]);
     assert_eq!(out.status.code(), Some(2), "usage errors exit 2");
     let err = stderr_of(&out);
     assert!(err.contains("a value is required"), "keeps clap's message");
     assert!(
-        err.contains("Usage: scriber models"),
+        err.contains("Usage: scriber cost"),
         "shows scoped usage:\n{err}"
     );
     assert!(
@@ -1477,11 +1503,11 @@ fn parse_error_shows_scoped_usage_and_help_hint() {
         "shows accepted date formats:\n{err}"
     );
     assert!(
-        err.contains("scriber models --since 7d"),
+        err.contains("scriber cost --by model --since 30d"),
         "shows command examples:\n{err}"
     );
     assert!(
-        err.contains("try 'scriber models --help'"),
+        err.contains("try 'scriber cost --help'"),
         "scoped help hint:\n{err}"
     );
 }
@@ -1489,13 +1515,13 @@ fn parse_error_shows_scoped_usage_and_help_hint() {
 #[test]
 fn invalid_since_value_shows_formats_and_examples() {
     let home = fixture_home();
-    let out = run(home.path(), &["models", "--since", "nope"]);
+    let out = run(home.path(), &["cost", "--by", "model", "--since", "nope"]);
     assert_eq!(out.status.code(), Some(2));
     let err = stderr_of(&out);
     assert!(err.contains("invalid date/time 'nope'"));
-    assert!(err.contains("Usage: scriber models"));
+    assert!(err.contains("Usage: scriber cost"));
     assert!(err.contains("--since/--until: YYYY-MM-DD, RFC3339"));
-    assert!(err.contains("scriber models --since 7d"));
+    assert!(err.contains("scriber cost --by model --since 30d"));
 }
 
 #[test]
@@ -1509,7 +1535,7 @@ fn nested_parse_error_scopes_usage_to_subsubcommand() {
         "scopes to nested command:\n{err}"
     );
     assert!(
-        err.contains("scriber skills generate --target codex --dir ."),
+        err.contains("scriber skills generate --target agents --dir ."),
         "shows nested command examples:\n{err}"
     );
     assert!(err.contains("try 'scriber skills generate --help'"));
@@ -1523,7 +1549,7 @@ fn invalid_skills_target_shows_target_examples() {
     let err = stderr_of(&out);
     assert!(err.contains("invalid value 'nope'"));
     assert!(err.contains("Accepted targets:"));
-    assert!(err.contains("claude-code, codex, pi, openclaw, agents-md, plugin, all"));
+    assert!(err.contains("claude-code, agents (alias: codex), antigravity"));
 }
 
 #[test]
@@ -1534,7 +1560,7 @@ fn skills_parent_parse_error_shows_examples() {
     let err = stderr_of(&out);
     assert!(err.contains("Usage: scriber skills"));
     assert!(err.contains("scriber skills generate"));
-    assert!(err.contains("scriber skills install --global --target codex"));
+    assert!(err.contains("scriber skills install --global --target agents"));
 }
 
 #[test]
@@ -1546,7 +1572,7 @@ fn invalid_export_format_is_usage_error_with_examples() {
     assert!(err.contains("invalid value 'xml'"));
     assert!(err.contains("possible values: markdown, json"));
     assert!(err.contains("Usage: scriber export"));
-    assert!(err.contains("scriber export scriber --format json --output session.json"));
+    assert!(err.contains("scriber export scriber --json --output session.json"));
 }
 
 #[test]
@@ -1598,14 +1624,23 @@ fn help_flag_still_exits_zero_on_stdout() {
 fn representative_help_outputs_include_examples() {
     let home = fixture_home();
     for (args, expected) in [
-        (&["models", "--help"][..], "scriber models --since 7d"),
+        (
+            &["cost", "--help"][..],
+            "scriber cost --by model --since 30d",
+        ),
+        (&["projects", "--help"][..], "scriber projects --worktrees"),
+        (&["stats", "--help"][..], "scriber stats --tools --since 2w"),
+        (
+            &["sync", "--help"][..],
+            "scriber sync --status --deep --json",
+        ),
         (
             &["search", "--help"][..],
             "scriber search \"panic\" --since 7d",
         ),
         (
             &["export", "--help"][..],
-            "scriber export scriber --format json --output session.json",
+            "scriber export scriber --json --output session.json",
         ),
         (
             &["watch", "--help"][..],
@@ -1613,11 +1648,11 @@ fn representative_help_outputs_include_examples() {
         ),
         (
             &["skills", "generate", "--help"][..],
-            "scriber skills generate --target codex --dir .",
+            "scriber skills generate --target agents --dir .",
         ),
         (
             &["skills", "--help"][..],
-            "scriber skills install --global --target codex",
+            "scriber skills install --global --target agents",
         ),
     ] {
         let out = run(home.path(), args);
@@ -1639,7 +1674,7 @@ fn representative_help_outputs_include_examples() {
 #[test]
 fn tools_aggregate_json() {
     let home = fixture_home();
-    let out = run(home.path(), &["tools", "--json"]);
+    let out = run(home.path(), &["stats", "--tools", "--json"]);
     assert!(out.status.success());
     let arr = json_of(&out).as_array().unwrap().clone();
     assert!(
@@ -1651,7 +1686,10 @@ fn tools_aggregate_json() {
 #[test]
 fn tools_per_session_json() {
     let home = fixture_home();
-    let out = run(home.path(), &["tools", "--per-session", "--json"]);
+    let out = run(
+        home.path(),
+        &["stats", "--tools", "--per-session", "--json"],
+    );
     assert!(out.status.success());
     assert!(!json_of(&out).as_array().unwrap().is_empty());
 }
@@ -1697,7 +1735,7 @@ fn search_json_returns_structured_hits() {
 #[test]
 fn search_pr_facet_refreshes_stale_codex_pr_derivation() {
     let home = fixture_home_with_codex();
-    let indexed = run(home.path(), &["index"]);
+    let indexed = run(home.path(), &["sync"]);
     assert!(indexed.status.success(), "stderr: {}", stderr_of(&indexed));
 
     let db = home.path().join(".scriber/index.db");
@@ -1738,7 +1776,7 @@ fn search_pr_facet_refreshes_stale_codex_pr_derivation() {
 #[test]
 fn timeline_refreshes_stale_codex_pr_derivation() {
     let home = fixture_home_with_codex();
-    let indexed = run(home.path(), &["index"]);
+    let indexed = run(home.path(), &["sync"]);
     assert!(indexed.status.success(), "stderr: {}", stderr_of(&indexed));
 
     let db = home.path().join(".scriber/index.db");
@@ -1755,7 +1793,10 @@ fn timeline_refreshes_stale_codex_pr_derivation() {
     .unwrap();
     drop(conn);
 
-    let out = run(home.path(), &["timeline", "--provider", "codex", "--json"]);
+    let out = run(
+        home.path(),
+        &["stats", "--timeline", "--provider", "codex", "--json"],
+    );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let arr = json_of(&out).as_array().unwrap().clone();
     assert!(
@@ -1815,7 +1856,7 @@ fn subagent_transcripts_are_indexed_and_scanned() {
     assert!(scanned.status.success(), "stderr: {}", stderr_of(&scanned));
     assert_eq!(json_of(&scanned).as_array().unwrap().len(), 1);
 
-    let cost = run(home.path(), &["cost", "--per-session", "--json"]);
+    let cost = run(home.path(), &["cost", "--by", "session", "--json"]);
     assert!(cost.status.success(), "stderr: {}", stderr_of(&cost));
     let rows = json_of(&cost).as_array().unwrap().clone();
     assert_eq!(rows.len(), 1);
@@ -1825,16 +1866,13 @@ fn subagent_transcripts_are_indexed_and_scanned() {
     // The `session` drill-down must roll the subagent up on BOTH paths. The
     // indexed path reads `parent_session_id`; the `--no-index` path discovers
     // and merges the child transcript directly. Their output must match.
-    let detail_indexed = run(home.path(), &["session", "parent-1", "--json"]);
+    let detail_indexed = run(home.path(), &["show", "parent-1", "--json"]);
     assert!(
         detail_indexed.status.success(),
         "stderr: {}",
         stderr_of(&detail_indexed)
     );
-    let detail_scanned = run(
-        home.path(),
-        &["session", "parent-1", "--json", "--no-index"],
-    );
+    let detail_scanned = run(home.path(), &["show", "parent-1", "--json", "--no-index"]);
     assert!(
         detail_scanned.status.success(),
         "stderr: {}",
@@ -1895,7 +1933,7 @@ fn search_json_snippet_preserves_highlight_markers() {
 #[test]
 fn summary_json_has_top_level_fields() {
     let home = fixture_home();
-    let out = run(home.path(), &["summary", "--json"]);
+    let out = run(home.path(), &["stats", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let v = json_of(&out);
     for field in [
@@ -1913,7 +1951,7 @@ fn summary_json_has_top_level_fields() {
 #[test]
 fn summary_text_has_sections() {
     let home = fixture_home();
-    let out = run(home.path(), &["summary"]);
+    let out = run(home.path(), &["stats"]);
     assert!(out.status.success());
     let s = stdout_of(&out);
     assert!(s.contains("Sessions"));
@@ -1954,8 +1992,8 @@ fn summary_json_plan_api_is_byte_compatible_with_default() {
     // Explicitly passing `--plan api` must not change the JSON shape — that's
     // the backward-compat contract for users who never set the flag.
     let home = fixture_home();
-    let default = run(home.path(), &["summary", "--json"]);
-    let explicit = run(home.path(), &["summary", "--json", "--plan", "api"]);
+    let default = run(home.path(), &["stats", "--json"]);
+    let explicit = run(home.path(), &["stats", "--json", "--plan", "api"]);
     assert!(default.status.success() && explicit.status.success());
     assert_eq!(stdout_of(&default), stdout_of(&explicit));
 }
@@ -1965,7 +2003,7 @@ fn summary_json_plan_flat_monthly_emits_plan_keys_and_keeps_legacy() {
     let home = fixture_home();
     let out = run(
         home.path(),
-        &["summary", "--json", "--plan", "flat-monthly:250"],
+        &["stats", "--json", "--plan", "flat-monthly:250"],
     );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let v = json_of(&out);
@@ -1995,7 +2033,7 @@ fn summary_text_plan_flat_monthly_renders_leverage_row() {
     let home = fixture_home();
     let out = run(
         home.path(),
-        &["--color", "never", "summary", "--plan", "flat-monthly:250"],
+        &["--color", "never", "stats", "--plan", "flat-monthly:250"],
     );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let s = stdout_of(&out);
@@ -2010,12 +2048,12 @@ fn summary_text_plan_flat_monthly_renders_leverage_row() {
 #[test]
 fn summary_plan_invalid_value_is_rejected() {
     let home = fixture_home();
-    let out = run(home.path(), &["summary", "--plan", "flat-monthly:abc"]);
+    let out = run(home.path(), &["stats", "--plan", "flat-monthly:abc"]);
     assert!(!out.status.success(), "expected non-zero exit");
     let err = stderr_of(&out);
     assert!(err.contains("--plan") || err.contains("invalid"));
-    assert!(err.contains("Usage: scriber summary"));
-    assert!(err.contains("scriber summary --plan flat-monthly:250"));
+    assert!(err.contains("Usage: scriber stats"));
+    assert!(err.contains("scriber stats --plan flat-monthly:250"));
 }
 
 #[test]
@@ -2036,7 +2074,7 @@ fn summary_plan_is_summary_scoped_not_global() {
 #[test]
 fn models_json_lists_model_families() {
     let home = fixture_home();
-    let out = run(home.path(), &["models", "--json"]);
+    let out = run(home.path(), &["cost", "--by", "model", "--json"]);
     assert!(out.status.success());
     let arr = json_of(&out).as_array().unwrap().clone();
     let families: Vec<_> = arr
@@ -2052,7 +2090,7 @@ fn models_json_lists_model_families() {
 fn claude_local_models_are_grouped_and_priced_as_local_not_sonnet() {
     let home = fixture_home_with_claude_local_models();
 
-    let models = run(home.path(), &["models", "--json"]);
+    let models = run(home.path(), &["cost", "--by", "model", "--json"]);
     assert!(models.status.success(), "stderr: {}", stderr_of(&models));
     let rows = json_of(&models).as_array().unwrap().clone();
     let qwen = rows
@@ -2098,8 +2136,8 @@ fn claude_local_models_are_grouped_and_priced_as_local_not_sonnet() {
     }
 
     for args in [
-        &["summary", "--json"][..],
-        &["summary", "--no-index", "--json"][..],
+        &["stats", "--json"][..],
+        &["stats", "--no-index", "--json"][..],
     ] {
         let summary = run(home.path(), args);
         assert!(summary.status.success(), "stderr: {}", stderr_of(&summary));
@@ -2119,7 +2157,7 @@ fn claude_local_models_are_grouped_and_priced_as_local_not_sonnet() {
 #[test]
 fn prs_json_returns_linked_pr() {
     let home = fixture_home();
-    let out = run(home.path(), &["prs", "--json"]);
+    let out = run(home.path(), &["stats", "--prs", "--json"]);
     assert!(out.status.success());
     let arr = json_of(&out).as_array().unwrap().clone();
     assert_eq!(arr.len(), 1);
@@ -2129,7 +2167,10 @@ fn prs_json_returns_linked_pr() {
 #[test]
 fn prs_provider_filter_returns_codex_extracted_links() {
     let home = fixture_home_with_codex();
-    let out = run(home.path(), &["prs", "--provider", "codex", "--json"]);
+    let out = run(
+        home.path(),
+        &["stats", "--prs", "--provider", "codex", "--json"],
+    );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let arr = json_of(&out).as_array().unwrap().clone();
     assert_eq!(arr.len(), 1, "expected one Codex PR, got {arr:?}");
@@ -2144,7 +2185,10 @@ fn prs_provider_filter_returns_codex_extracted_links() {
 #[test]
 fn prs_provider_filter_returns_pi_extracted_links() {
     let home = fixture_home_with_pi();
-    let out = run(home.path(), &["prs", "--provider", "pi", "--json"]);
+    let out = run(
+        home.path(),
+        &["stats", "--prs", "--provider", "pi", "--json"],
+    );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let arr = json_of(&out).as_array().unwrap().clone();
     assert_eq!(arr.len(), 1, "expected one Pi PR, got {arr:?}");
@@ -2159,7 +2203,7 @@ fn prs_provider_filter_returns_pi_extracted_links() {
 #[test]
 fn files_json_lists_modified_files() {
     let home = fixture_home();
-    let out = run(home.path(), &["files", "--json"]);
+    let out = run(home.path(), &["stats", "--files", "--json"]);
     assert!(out.status.success());
     let arr = json_of(&out).as_array().unwrap().clone();
     assert!(
@@ -2176,7 +2220,10 @@ fn files_json_lists_modified_files() {
 #[test]
 fn files_path_filter_limits_results() {
     let home = fixture_home();
-    let out = run(home.path(), &["files", "--json", "--path", "src/a.rs"]);
+    let out = run(
+        home.path(),
+        &["stats", "--files", "--json", "--path", "src/a.rs"],
+    );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let arr = json_of(&out).as_array().unwrap().clone();
     assert_eq!(arr.len(), 1);
@@ -2186,7 +2233,7 @@ fn files_path_filter_limits_results() {
 #[test]
 fn turns_json_returns_percentile_stats() {
     let home = fixture_home();
-    let out = run(home.path(), &["turns", "--json"]);
+    let out = run(home.path(), &["stats", "--turns", "--json"]);
     assert!(out.status.success());
     let arr = json_of(&out).as_array().unwrap().clone();
     assert!(!arr.is_empty());
@@ -2198,7 +2245,7 @@ fn turns_json_returns_percentile_stats() {
 #[test]
 fn index_command_sync() {
     let home = fixture_home();
-    let out = run(home.path(), &["index"]);
+    let out = run(home.path(), &["sync"]);
     assert!(out.status.success());
     // Success line goes to stdout, progress goes to stderr.
     assert!(stdout_of(&out).contains("Updated"));
@@ -2207,7 +2254,7 @@ fn index_command_sync() {
 #[test]
 fn index_command_force_rebuild() {
     let home = fixture_home();
-    let out = run(home.path(), &["index", "--force"]);
+    let out = run(home.path(), &["sync", "--rebuild"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     assert!(stdout_of(&out).contains("Indexed"));
 }
@@ -2224,10 +2271,12 @@ fn index_status_prune_and_vacuum_report_retention() {
         ],
     );
 
-    let indexed = run(home.path(), &["index"]);
+    let indexed = run(home.path(), &["sync"]);
     assert!(indexed.status.success(), "stderr: {}", stderr_of(&indexed));
     fs::remove_file(&retained).unwrap();
-    let retained_marked = run(home.path(), &["index", "--status"]);
+    let synced = run(home.path(), &["sync"]);
+    assert!(synced.status.success(), "stderr: {}", stderr_of(&synced));
+    let retained_marked = run(home.path(), &["sync", "--status"]);
     assert!(
         retained_marked.status.success(),
         "stderr: {}",
@@ -2249,13 +2298,7 @@ fn index_status_prune_and_vacuum_report_retention() {
 
     let pruned = run(
         home.path(),
-        &[
-            "index",
-            "--prune-retained-days",
-            "0",
-            "--vacuum",
-            "--status",
-        ],
+        &["sync", "--prune", "0", "--vacuum", "--status"],
     );
     assert!(pruned.status.success(), "stderr: {}", stderr_of(&pruned));
     let s = stdout_of(&pruned);
@@ -2361,10 +2404,10 @@ fn export_project_exports_retained_index_rows_from_index() {
             r#"{"type":"user","sessionId":"sess-retained","timestamp":"2026-04-11T10:00:00Z","message":{"content":"deleted but retained"}}"#,
         ],
     );
-    let indexed = run(home.path(), &["index"]);
+    let indexed = run(home.path(), &["sync"]);
     assert!(indexed.status.success(), "stderr: {}", stderr_of(&indexed));
     fs::remove_file(&retained).unwrap();
-    let retained_marked = run(home.path(), &["index"]);
+    let retained_marked = run(home.path(), &["sync"]);
     assert!(
         retained_marked.status.success(),
         "stderr: {}",
@@ -2392,7 +2435,7 @@ fn color_never_strips_ansi_even_on_tty_force() {
     let out = Command::new(BIN)
         .env("HOME", home.path())
         .env_remove("NO_COLOR")
-        .args(["--color", "never", "summary"])
+        .args(["--color", "never", "stats"])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -2405,7 +2448,7 @@ fn color_always_emits_ansi_even_when_piped() {
     let out = Command::new(BIN)
         .env("HOME", home.path())
         .env_remove("NO_COLOR")
-        .args(["--color", "always", "summary"])
+        .args(["--color", "always", "stats"])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -2417,8 +2460,8 @@ fn color_always_emits_ansi_even_when_piped() {
 #[test]
 fn tools_no_index_matches_indexed() {
     let home = fixture_home();
-    let indexed = run(home.path(), &["tools", "--json"]);
-    let scanned = run(home.path(), &["tools", "--json", "--no-index"]);
+    let indexed = run(home.path(), &["stats", "--tools", "--json"]);
+    let scanned = run(home.path(), &["stats", "--tools", "--json", "--no-index"]);
     assert_eq!(
         json_of(&indexed).as_array().unwrap().len(),
         json_of(&scanned).as_array().unwrap().len()
@@ -2430,7 +2473,7 @@ fn tools_per_session_no_index() {
     let home = fixture_home();
     let out = run(
         home.path(),
-        &["tools", "--per-session", "--json", "--no-index"],
+        &["stats", "--tools", "--per-session", "--json", "--no-index"],
     );
     assert!(out.status.success());
     assert!(!json_of(&out).as_array().unwrap().is_empty());
@@ -2449,10 +2492,13 @@ fn tools_per_session_no_index_sorts_missing_dates_last() {
         ],
     );
 
-    let indexed = run(home.path(), &["tools", "--per-session", "--json"]);
+    let indexed = run(
+        home.path(),
+        &["stats", "--tools", "--per-session", "--json"],
+    );
     let scanned = run(
         home.path(),
-        &["tools", "--per-session", "--json", "--no-index"],
+        &["stats", "--tools", "--per-session", "--json", "--no-index"],
     );
     assert!(indexed.status.success(), "stderr: {}", stderr_of(&indexed));
     assert!(scanned.status.success(), "stderr: {}", stderr_of(&scanned));
@@ -2480,7 +2526,7 @@ fn cost_per_session_no_index() {
     let home = fixture_home();
     let out = run(
         home.path(),
-        &["cost", "--per-session", "--json", "--no-index"],
+        &["cost", "--by", "session", "--json", "--no-index"],
     );
     assert!(out.status.success());
     assert!(!json_of(&out).as_array().unwrap().is_empty());
@@ -2489,8 +2535,8 @@ fn cost_per_session_no_index() {
 #[test]
 fn summary_no_index_matches_indexed() {
     let home = fixture_home();
-    let indexed = run(home.path(), &["summary", "--json"]);
-    let scanned = run(home.path(), &["summary", "--json", "--no-index"]);
+    let indexed = run(home.path(), &["stats", "--json"]);
+    let scanned = run(home.path(), &["stats", "--json", "--no-index"]);
     let a = json_of(&indexed);
     let b = json_of(&scanned);
     assert_eq!(a["total_sessions"], b["total_sessions"]);
@@ -2509,7 +2555,7 @@ fn search_no_index_file_scan() {
 #[test]
 fn tools_text_output_has_table() {
     let home = fixture_home();
-    let out = run(home.path(), &["tools"]);
+    let out = run(home.path(), &["stats", "--tools"]);
     assert!(out.status.success());
     assert!(stdout_of(&out).contains("Bash"));
 }
@@ -2517,7 +2563,7 @@ fn tools_text_output_has_table() {
 #[test]
 fn models_text_output_has_total() {
     let home = fixture_home();
-    let out = run(home.path(), &["models"]);
+    let out = run(home.path(), &["cost", "--by", "model"]);
     assert!(out.status.success());
     assert!(stdout_of(&out).contains("TOTAL"));
 }
@@ -2545,7 +2591,7 @@ fn prs_on_home_without_pr_links_is_empty() {
             r#"{"type":"user","sessionId":"s","timestamp":"2026-04-10T10:00:00Z","message":{"content":"x"}}"#,
         ],
     );
-    let out = run(tmp.path(), &["prs", "--json"]);
+    let out = run(tmp.path(), &["stats", "--prs", "--json"]);
     assert!(out.status.success());
     assert_eq!(json_of(&out).as_array().unwrap().len(), 0);
 }
@@ -2595,7 +2641,7 @@ fn prs_dedupes_by_pr_url() {
             r#"{"type":"pr-link","prNumber":42,"prUrl":"https://github.com/org/alpha/pull/42","prRepository":"org/alpha","timestamp":"2026-04-10T11:05:00Z","sessionId":"sess-b"}"#,
         ],
     );
-    let out = run(tmp.path(), &["prs", "--json"]);
+    let out = run(tmp.path(), &["stats", "--prs", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let arr = json_of(&out).as_array().unwrap().clone();
     assert_eq!(arr.len(), 1, "PRs should dedupe by pr_url; got: {arr:?}");
@@ -2606,7 +2652,7 @@ fn prs_dedupes_by_pr_url() {
 fn files_text_column_header_is_modifications() {
     // Files should report both edit events and distinct sessions now.
     let home = fixture_home();
-    let out = run(home.path(), &["files", "--limit", "5"]);
+    let out = run(home.path(), &["stats", "--files", "--limit", "5"]);
     assert!(out.status.success());
     let s = stdout_of(&out);
     assert!(
@@ -2622,7 +2668,7 @@ fn files_text_column_header_is_modifications() {
 #[test]
 fn session_json_returns_drilldown_fields() {
     let home = fixture_home();
-    let out = run(home.path(), &["session", "sess-a1", "--json"]);
+    let out = run(home.path(), &["show", "sess-a1", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let v = json_of(&out);
     for field in [
@@ -2644,8 +2690,8 @@ fn session_json_returns_drilldown_fields() {
 #[test]
 fn session_no_index_matches_indexed_core_fields() {
     let home = fixture_home();
-    let indexed = run(home.path(), &["session", "sess-a1", "--json"]);
-    let scanned = run(home.path(), &["session", "sess-a1", "--json", "--no-index"]);
+    let indexed = run(home.path(), &["show", "sess-a1", "--json"]);
+    let scanned = run(home.path(), &["show", "sess-a1", "--json", "--no-index"]);
     let a = json_of(&indexed);
     let b = json_of(&scanned);
     assert_eq!(a["session_id"], b["session_id"]);
@@ -2669,7 +2715,7 @@ fn session_uuid_like_selector_does_not_fallback_to_project_matching() {
         ],
     );
 
-    let out = run(home.path(), &["session", "e1a2f4", "--json"]);
+    let out = run(home.path(), &["show", "e1a2f4", "--json"]);
     assert!(!out.status.success());
     assert!(
         stderr_of(&out).contains("no sessions found matching"),
@@ -2736,7 +2782,7 @@ fn scriber_dir_env_override_creates_index_under_custom_path() {
         .env("HOME", home.path())
         .env("NO_COLOR", "1")
         .env("SCRIBER_DIR", state.path())
-        .args(["summary", "--json"])
+        .args(["stats", "--json"])
         .output()
         .expect("spawn scriber");
     assert!(out.status.success(), "scriber failed: {}", stderr_of(&out));
@@ -2902,7 +2948,7 @@ fn copilot_cost_derives_non_cache_input_and_uses_sonnet_pricing() {
     let home = fixture_home_with_copilot();
     let out = run(
         home.path(),
-        &["cost", "--per-session", "--provider", "copilot", "--json"],
+        &["cost", "--by", "session", "--provider", "copilot", "--json"],
     );
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let rows = json_of(&out);
@@ -2941,7 +2987,7 @@ fn copilot_search_and_session_drilldown_work() {
         "search must find the copilot user message"
     );
 
-    let out = run(home.path(), &["session", "copilot-a", "--json"]);
+    let out = run(home.path(), &["show", "copilot-a", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
     let session = json_of(&out);
     assert_eq!(session["provider"].as_str(), Some("copilot"));
@@ -2950,10 +2996,12 @@ fn copilot_search_and_session_drilldown_work() {
 #[test]
 fn copilot_providers_row_and_no_index_rejection() {
     let home = fixture_home_with_copilot();
-    let out = run(home.path(), &["providers", "--json"]);
+    let synced = run(home.path(), &["sync"]);
+    assert!(synced.status.success(), "stderr: {}", stderr_of(&synced));
+    let out = run(home.path(), &["sync", "--status", "--json"]);
     assert!(out.status.success(), "stderr: {}", stderr_of(&out));
-    let rows = json_of(&out);
-    let copilot = rows
+    let status = json_of(&out);
+    let copilot = status["providers"]
         .as_array()
         .unwrap()
         .iter()
@@ -3021,5 +3069,243 @@ fn copilot_vscode_sessions_search_and_export() {
     assert_eq!(
         exported["normalized_messages"][0]["text"].as_str(),
         Some("hello from vscode chat")
+    );
+}
+
+// --- Phase 4: streamlined CLI features ---
+
+#[test]
+fn bare_scriber_renders_executive_dashboard() {
+    let home = fixture_home();
+    let out = run(home.path(), &[]);
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    let s = stdout_of(&out);
+    assert!(s.contains("scriber"), "missing banner: {s}");
+    assert!(
+        s.contains("Recent Sessions"),
+        "missing recent sessions: {s}"
+    );
+    assert!(s.contains("alpha"), "missing project alpha: {s}");
+}
+
+#[test]
+fn projects_command_rolls_up_worktrees_and_emits_json() {
+    let home = fixture_home();
+    // Add a worktree session belonging to alpha
+    write_session(
+        &home.path().join(".claude/projects"),
+        "-Users-test-Projects-alpha-.claude-worktrees-feat-xyz",
+        "sess-wt1",
+        &[
+            r#"{"type":"user","sessionId":"sess-wt1","timestamp":"2026-04-12T10:00:00Z","message":{"content":"worktree work"}}"#,
+            r#"{"type":"assistant","sessionId":"sess-wt1","timestamp":"2026-04-12T10:01:00Z","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":500,"output_tokens":100},"content":[{"type":"text","text":"done"}]}}"#,
+        ],
+    );
+
+    let out = run(home.path(), &["projects", "--worktrees", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    let rows = json_of(&out);
+    let arr = rows.as_array().unwrap();
+    let alpha = arr
+        .iter()
+        .find(|r| r["project"].as_str().is_some_and(|p| p.contains("alpha")))
+        .expect("canonical alpha project");
+    assert_eq!(
+        alpha["worktree_count"].as_u64(),
+        Some(1),
+        "expected 1 linked worktree rolled into alpha, got: {alpha}"
+    );
+    assert_eq!(
+        alpha["session_count"].as_i64(),
+        Some(2),
+        "main + worktree sessions rolled up: {alpha}"
+    );
+
+    let text = run(home.path(), &["projects", "--worktrees"]);
+    assert!(text.status.success(), "stderr: {}", stderr_of(&text));
+    let s = stdout_of(&text);
+    assert!(s.contains("Worktrees"), "missing Worktrees column: {s}");
+    assert!(s.contains("└─"), "missing expanded worktree tree: {s}");
+}
+
+#[test]
+fn show_messages_and_export_json_shorthand_work() {
+    let home = fixture_home();
+    let out = run(home.path(), &["show", "sess-a1", "--messages", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    let v = json_of(&out);
+    let msgs = v["messages"].as_array().expect("messages array");
+    assert!(
+        !msgs.is_empty(),
+        "expected stored messages in show --messages"
+    );
+
+    let exp = run(home.path(), &["export", "sess-a1", "--json"]);
+    assert!(exp.status.success(), "stderr: {}", stderr_of(&exp));
+    let ev = json_of(&exp);
+    assert_eq!(ev["session_id"].as_str(), Some("sess-a1"));
+}
+
+#[test]
+fn cost_by_provider_and_configured_monthly_budget_work() {
+    let home = fixture_home_with_codex();
+    let out = run(home.path(), &["cost", "--by", "provider", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    let rows = json_of(&out);
+    let arr = rows.as_array().unwrap();
+    assert!(arr.iter().any(|r| r["provider"] == "claude"));
+    assert!(arr.iter().any(|r| r["provider"] == "codex"));
+
+    // Configure monthly_budget_usd in config.json and run bare `cost --budget`
+    let cfg = home.path().join("budget.json");
+    fs::write(&cfg, r#"{"monthly_budget_usd": 420.0}"#).unwrap();
+    let bout = run(
+        home.path(),
+        &[
+            "--config",
+            cfg.to_str().unwrap(),
+            "cost",
+            "--budget",
+            "--json",
+        ],
+    );
+    assert!(bout.status.success(), "stderr: {}", stderr_of(&bout));
+    assert_eq!(json_of(&bout)["monthly_budget_usd"].as_f64(), Some(420.0));
+}
+
+#[test]
+fn sync_status_is_read_only_and_does_not_trigger_sync() {
+    let home = fixture_home();
+    let out = run(home.path(), &["sync", "--status", "--json"]);
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    let status = json_of(&out);
+    assert_eq!(
+        status["retention"]["total_sessions"].as_i64(),
+        Some(0),
+        "sync --status must be read-only before first sync: {status}"
+    );
+    let claude = status["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["provider"] == "claude")
+        .expect("claude provider row");
+    assert!(
+        claude["discovered_files"].as_u64().unwrap() >= 2,
+        "discovered files still counted read-only"
+    );
+    assert_eq!(claude["indexed_sessions"].as_i64(), Some(0));
+}
+
+#[test]
+fn skills_generate_supports_new_harness_targets() {
+    let home = fixture_home();
+    let out_dir = TempDir::new().unwrap();
+    let out = run(
+        home.path(),
+        &[
+            "skills",
+            "generate",
+            "--target",
+            "antigravity,cursor,copilot,opencode,omp",
+            "--dir",
+            out_dir.path().to_str().unwrap(),
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    for rel in [
+        ".gemini/skills/scriber/SKILL.md",
+        ".cursor/skills/scriber/SKILL.md",
+        ".github/skills/scriber/SKILL.md",
+        ".opencode/skills/scriber/SKILL.md",
+        ".omp/agent/skills/scriber/SKILL.md",
+    ] {
+        assert!(
+            out_dir.path().join(rel).is_file(),
+            "expected generated skill at {rel}"
+        );
+    }
+}
+
+#[test]
+fn global_config_flag_before_subcommand_preserves_scoped_error_help() {
+    let home = fixture_home();
+    let out = run(
+        home.path(),
+        &["--config", "foo.json", "projects", "--unknown-flag"],
+    );
+    assert_eq!(out.status.code(), Some(2));
+    let err = stderr_of(&out);
+    assert!(
+        err.contains("Usage: scriber projects"),
+        "expected scoped projects usage even after --config:\n{err}"
+    );
+    assert!(err.contains("scriber projects --worktrees"));
+}
+
+#[test]
+fn sync_rebuild_rejects_provider_filter_and_prune() {
+    let home = fixture_home_with_codex();
+    // Initial sync populates both providers.
+    let init = run(home.path(), &["sync"]);
+    assert!(init.status.success(), "stderr: {}", stderr_of(&init));
+
+    let filtered = run(home.path(), &["sync", "--rebuild", "--provider", "claude"]);
+    assert!(!filtered.status.success(), "filtered --rebuild must fail");
+    let err = stderr_of(&filtered);
+    assert!(
+        err.contains("--rebuild"),
+        "error should explain --rebuild restriction:\n{err}"
+    );
+
+    let pruned = run(home.path(), &["sync", "--rebuild", "--prune", "30"]);
+    assert!(!pruned.status.success(), "--rebuild --prune must fail");
+    assert!(stderr_of(&pruned).contains("--rebuild"));
+
+    // Confirm Codex sessions were not wiped by the rejected command.
+    let status = run(home.path(), &["sync", "--status", "--json"]);
+    assert!(status.status.success());
+    let providers = json_of(&status)["providers"].as_array().unwrap().clone();
+    let codex = providers
+        .iter()
+        .find(|p| p["provider"] == "codex")
+        .expect("codex row");
+    assert!(
+        codex["indexed_sessions"].as_i64().unwrap() >= 1,
+        "rejected --rebuild must preserve existing index data"
+    );
+}
+
+#[test]
+fn show_no_index_rejects_provider_and_messages_flags() {
+    let home = fixture_home();
+    let bad_provider = run(
+        home.path(),
+        &["show", "sess-a1", "--provider", "codex", "--no-index"],
+    );
+    assert!(!bad_provider.status.success());
+    assert!(stderr_of(&bad_provider).contains("--no-index"));
+
+    let bad_messages = run(
+        home.path(),
+        &["show", "sess-a1", "--messages", "--no-index"],
+    );
+    assert!(!bad_messages.status.success());
+    assert!(stderr_of(&bad_messages).contains("--messages"));
+}
+
+#[test]
+fn cost_empty_budget_and_conflicting_stats_flags_are_rejected() {
+    let home = fixture_home();
+    let empty_budget = run(home.path(), &["cost", "--budget", ""]);
+    assert!(!empty_budget.status.success());
+    assert!(stderr_of(&empty_budget).contains("--budget"));
+
+    let conflict_stats = run(home.path(), &["stats", "--tools", "--files"]);
+    assert!(!conflict_stats.status.success());
+    let err = stderr_of(&conflict_stats);
+    assert!(
+        err.contains("at most one stats view"),
+        "expected conflict message, got:\n{err}"
     );
 }

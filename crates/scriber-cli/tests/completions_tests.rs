@@ -93,6 +93,35 @@ fn completions_fish_outputs_script() {
 }
 
 #[test]
+fn dynamic_root_completions_include_core_commands() {
+    let stdout = dynamic_completions("bash", "1", &["scriber", ""]);
+    for cmd in [
+        "projects", "sessions", "show", "search", "cost", "stats", "export", "sync", "skills",
+    ] {
+        assert!(
+            stdout.lines().any(|line| line == cmd),
+            "root completions should include {cmd}, got: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn completions_elvish_and_powershell_output_scripts() {
+    for shell in ["elvish", "powershell"] {
+        let output = scriber()
+            .args(["completions", shell])
+            .output()
+            .expect("run scriber completions");
+        assert!(output.status.success(), "{shell} failed: {output:?}");
+        let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
+        assert!(
+            !stdout.is_empty(),
+            "{shell} completions should not be empty"
+        );
+    }
+}
+
+#[test]
 fn completions_unknown_shell_errors() {
     let output = scriber()
         .args(["completions", "tcsh"])

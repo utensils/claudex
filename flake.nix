@@ -56,7 +56,28 @@
 
           craneLib = (inputs.crane.mkLib pkgs).overrideToolchain rustToolchain;
 
-          src = craneLib.path ./.;
+          src = lib.cleanSourceWith {
+            src = craneLib.path ./.;
+            filter =
+              path: type:
+              let
+                relPath = lib.removePrefix (toString ./. + "/") (toString path);
+              in
+              !(
+                lib.hasPrefix "website" relPath
+                || lib.hasPrefix "assets" relPath
+                || lib.hasPrefix "packaging" relPath
+                || lib.hasPrefix "target" relPath
+              )
+              && (
+                craneLib.filterCargoSources path type
+                || relPath == ".claude"
+                || relPath == ".claude/skills"
+                || lib.hasPrefix ".claude/skills/" relPath
+                || relPath == "crates/scriber/README.md"
+                || relPath == "crates/scriber-cli/README.md"
+              );
+          };
 
           darwinInputs = lib.optionals pkgs.stdenv.isDarwin [
             pkgs.libiconv
@@ -141,6 +162,7 @@
               pkgs.git
               pkgs.gh
               pkgs.jq
+              pkgs.sqlite
               # Docs site (VitePress, Tailwind v4, Vue 3) lives in ./website.
               # prettier is a devDependency installed by `bun install`.
               pkgs.bun
@@ -214,6 +236,7 @@
                   cargo clippy --workspace --all-targets -- -D warnings
                   cargo test --workspace
                   cargo build --release -p scriber-cli --bin scriber
+                  scripts/release/check-release-contract.sh
                 '';
               }
               {

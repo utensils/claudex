@@ -164,7 +164,7 @@ fn cli_explicit_config_is_additive_and_cli_directories_merge_and_deduplicate() {
             "claude=sources/cli",
             "--session-dir",
             "claude=sources/configured",
-            "index",
+            "sync",
         ],
     ));
     assert_eq!(ids(&indexed(home.path())), ["cli", "configured", "default"]);
@@ -206,11 +206,11 @@ fn cli_default_config_and_env_config_and_explicit_precedence_work() {
         &home.path().join("selected.json"),
         &json!({"providers":{"claude":{"session_dirs":["b"]}}}),
     );
-    success(run(home.path(), &["index"]));
+    success(run(home.path(), &["sync"]));
     assert_eq!(ids(&indexed(home.path())), ["a"]);
     let out = command(home.path())
         .env("SCRIBER_CONFIG", home.path().join("selected.json"))
-        .args(["index"])
+        .args(["sync"])
         .output()
         .unwrap();
     success(out);
@@ -228,7 +228,7 @@ fn cli_default_config_and_env_config_and_explicit_precedence_work() {
     // An invalid environment selection must be overridden by explicit --config.
     let out = command(home.path())
         .env("SCRIBER_CONFIG", home.path().join("missing.json"))
-        .args(["--config", "selected.json", "index"])
+        .args(["--config", "selected.json", "sync"])
         .output()
         .unwrap();
     success(out);
@@ -238,11 +238,11 @@ fn cli_default_config_and_env_config_and_explicit_precedence_work() {
 fn cli_rejects_bad_source_arguments_and_configuration_without_creating_index() {
     let home = TempDir::new().unwrap();
     for value in ["omp", "omp=", "not-a-provider=sessions"] {
-        let output = run(home.path(), &["--session-dir", value, "index"]);
+        let output = run(home.path(), &["--session-dir", value, "sync"]);
         assert!(!output.status.success(), "accepted {value}");
     }
     assert!(
-        !run(home.path(), &["--config", "missing.json", "index"])
+        !run(home.path(), &["--config", "missing.json", "sync"])
             .status
             .success()
     );
@@ -251,7 +251,7 @@ fn cli_rejects_bad_source_arguments_and_configuration_without_creating_index() {
         &json!({"providers":{"omp":{"session_dir":["sessions"]}}}),
     );
     assert!(
-        !run(home.path(), &["--config", "bad.json", "index"])
+        !run(home.path(), &["--config", "bad.json", "sync"])
             .status
             .success()
     );
@@ -331,7 +331,7 @@ fn cli_config_indexes_additional_directories_for_every_provider() {
         })
         .collect();
     write(&home.path().join("all.json"), &json!({"providers":config}));
-    success(run(home.path(), &["--config", "all.json", "index"]));
+    success(run(home.path(), &["--config", "all.json", "sync"]));
     let db = indexed(home.path());
     for provider in providers {
         let (count, messages): (i64, i64) = db
@@ -348,7 +348,7 @@ fn cli_config_indexes_additional_directories_for_every_provider() {
     assert_eq!(tokens, 100);
     assert!((cost - 0.42).abs() < 1e-9);
     // Reindexing the identical roots must retain one row per source.
-    success(run(home.path(), &["--config", "all.json", "index"]));
+    success(run(home.path(), &["--config", "all.json", "sync"]));
     assert_eq!(ids(&indexed(home.path())).len(), 11);
 }
 
@@ -375,7 +375,7 @@ fn cli_custom_opencode_database_reads_live_wal_and_refreshes_messages() {
         .unwrap();
     let option = format!("opencode={}", path.display());
     let before = fs::read(&path).unwrap();
-    success(run(home.path(), &["--session-dir", &option, "index"]));
+    success(run(home.path(), &["--session-dir", &option, "sync"]));
     assert_eq!(
         fs::read(&path).unwrap(),
         before,
@@ -395,7 +395,7 @@ fn cli_custom_opencode_database_reads_live_wal_and_refreshes_messages() {
             [message(1200)],
         )
         .unwrap();
-    success(run(home.path(), &["--session-dir", &option, "index"]));
+    success(run(home.path(), &["--session-dir", &option, "sync"]));
     assert_eq!(usage(), 1200, "WAL-only commit must refresh indexed usage");
     assert_eq!(ids(&indexed(home.path())), ["db-extra"]);
     assert_eq!(
@@ -414,9 +414,9 @@ fn cli_extra_only_root_disappearance_retains_and_marks_session_off_disk() {
         &home.path().join("config.json"),
         &json!({"providers":{"claude":{"session_dirs":["external"]}}}),
     );
-    success(run(home.path(), &["--config", "config.json", "index"]));
+    success(run(home.path(), &["--config", "config.json", "sync"]));
     fs::remove_dir_all(&extra).unwrap();
-    success(run(home.path(), &["--config", "config.json", "index"]));
+    success(run(home.path(), &["--config", "config.json", "sync"]));
     let db = indexed(home.path());
     assert_eq!(ids(&db), ["retained"]);
     assert_eq!(
@@ -435,7 +435,7 @@ fn cli_extra_only_root_disappearance_retains_and_marks_session_off_disk() {
         1000
     );
     claude(&extra.join("retained.jsonl"), "retained");
-    success(run(home.path(), &["--config", "config.json", "index"]));
+    success(run(home.path(), &["--config", "config.json", "sync"]));
     assert_eq!(ids(&indexed(home.path())), ["retained"]);
     assert_eq!(
         indexed(home.path())
@@ -458,7 +458,7 @@ fn cli_cline_roo_custom_sources_support_reports_export_and_retention() {
         &config,
         &json!({"providers":{"cline":{"session_dirs":["sources/cline"]},"roo":{"session_dirs":["sources/roo"]}}}),
     );
-    success(run(home.path(), &["--config", "config.json", "index"]));
+    success(run(home.path(), &["--config", "config.json", "sync"]));
     for (provider, id, model, input, expected_cost) in [
         ("cline", "cline-extra", "claude-sonnet-5-5", 1200, 0.25),
         ("roo", "roo-extra", "gpt-6.1-sol", 2300, 0.45),
@@ -504,7 +504,9 @@ fn cli_cline_roo_custom_sources_support_reports_export_and_retention() {
             &[
                 "--config",
                 "config.json",
-                "models",
+                "cost",
+                "--by",
+                "model",
                 "--provider",
                 provider,
                 "--json",
@@ -529,7 +531,7 @@ fn cli_cline_roo_custom_sources_support_reports_export_and_retention() {
         );
         let output = success(run(
             home.path(),
-            &["--config", "config.json", "session", id, "--json"],
+            &["--config", "config.json", "show", id, "--json"],
         ));
         let details: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(details["provider"], provider);
@@ -564,11 +566,11 @@ fn cli_cline_roo_custom_sources_support_reports_export_and_retention() {
         );
     }
     fs::remove_dir_all(home.path().join("sources")).unwrap();
-    success(run(home.path(), &["--config", "config.json", "index"]));
+    success(run(home.path(), &["--config", "config.json", "sync"]));
     for id in ["cline-extra", "roo-extra"] {
         let output = success(run(
             home.path(),
-            &["--config", "config.json", "session", id, "--json"],
+            &["--config", "config.json", "show", id, "--json"],
         ));
         let details: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(details["present_on_disk"], false);

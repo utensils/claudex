@@ -5,8 +5,8 @@ use anyhow::Result;
 use chrono::DateTime;
 
 use crate::cli::ResolvedFilter;
+use crate::commands::open_fresh_index;
 use crate::ui;
-use scriber::index::IndexStore;
 use scriber::parser::parse_session;
 use scriber::providers::enabled_default;
 use scriber::store::{SessionStore, decode_project_name, display_project_name, short_name};
@@ -19,10 +19,10 @@ pub fn run(
     no_index: bool,
     filter: &ResolvedFilter,
 ) -> Result<()> {
-    if !no_index && let Ok(()) = run_indexed(project, per_session, limit, json, filter) {
-        return Ok(());
+    if no_index {
+        return run_from_files(project, per_session, limit, json, filter);
     }
-    run_from_files(project, per_session, limit, json, filter)
+    run_indexed(project, per_session, limit, json, filter)
 }
 
 fn run_indexed(
@@ -33,8 +33,7 @@ fn run_indexed(
     filter: &ResolvedFilter,
 ) -> Result<()> {
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let idx = open_fresh_index(&providers)?;
 
     if per_session {
         let rows = idx.query_tools_per_session(project, filter, limit)?;

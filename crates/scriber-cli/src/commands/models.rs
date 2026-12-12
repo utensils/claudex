@@ -2,16 +2,15 @@ use anyhow::Result;
 
 use crate::cli::ResolvedFilter;
 use crate::ui;
-use scriber::index::IndexStore;
 use scriber::providers::enabled_default;
 use scriber::types::ModelPricing;
 
-pub fn run(project: Option<&str>, json: bool, filter: &ResolvedFilter) -> Result<()> {
+pub fn run(project: Option<&str>, limit: usize, json: bool, filter: &ResolvedFilter) -> Result<()> {
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let idx = crate::commands::open_fresh_index(&providers)?;
 
-    let rows = idx.query_model_usage(project, filter)?;
+    let mut rows = idx.query_model_usage(project, filter)?;
+    rows.truncate(limit);
 
     if json {
         let output: Vec<_> = rows

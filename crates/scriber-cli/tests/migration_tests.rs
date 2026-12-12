@@ -55,7 +55,7 @@ fn migrates_legacy_state_dir_atomically_and_leaves_symlink() {
     fs::write(legacy.join("sentinel.txt"), "retained-history").unwrap();
 
     let out = clean_cmd(Path::new(BIN), home.path())
-        .args(["index", "--status"])
+        .args(["sync", "--status"])
         .output()
         .unwrap();
     assert!(
@@ -96,7 +96,7 @@ fn legacy_claudex_dir_env_fallback_and_scriber_dir_precedence() {
     // Legacy CLAUDEX_DIR works when SCRIBER_DIR is unset.
     let out = clean_cmd(Path::new(BIN), home.path())
         .env("CLAUDEX_DIR", legacy_state.path())
-        .args(["index", "--status"])
+        .args(["sync", "--status"])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -106,7 +106,7 @@ fn legacy_claudex_dir_env_fallback_and_scriber_dir_precedence() {
     let out = clean_cmd(Path::new(BIN), home.path())
         .env("CLAUDEX_DIR", legacy_state.path())
         .env("SCRIBER_DIR", scriber_state.path())
-        .args(["index", "--status"])
+        .args(["sync", "--status"])
         .output()
         .unwrap();
     assert!(out.status.success());
@@ -215,7 +215,7 @@ fn symlinked_legacy_state_dir_is_preserved_not_abandoned() {
     std::os::unix::fs::symlink(external.path(), home.path().join(".claudex")).unwrap();
 
     let out = clean_cmd(Path::new(BIN), home.path())
-        .args(["index", "--status"])
+        .args(["sync", "--status"])
         .output()
         .unwrap();
     assert!(
@@ -285,7 +285,7 @@ fn legacy_claudex_config_env_fallback_is_honored() {
 
     let out = clean_cmd(Path::new(BIN), home.path())
         .env("CLAUDEX_CONFIG", &cfg)
-        .args(["index", "--status"])
+        .args(["sync", "--status"])
         .output()
         .unwrap();
     assert!(

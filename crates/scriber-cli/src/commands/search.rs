@@ -3,7 +3,7 @@ use chrono::DateTime;
 
 use crate::cli::ResolvedFilter;
 use crate::ui;
-use scriber::index::{IndexStore, SearchFtsOptions};
+use scriber::index::SearchFtsOptions;
 use scriber::parser::{parse_session, stream_records};
 use scriber::providers::enabled_default;
 use scriber::store::{SessionStore, decode_project_name, short_name};
@@ -32,8 +32,7 @@ pub fn run(opts: SearchCommand<'_>) -> Result<()> {
 
 fn run_indexed(opts: &SearchCommand<'_>) -> Result<()> {
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let mut idx = crate::commands::open_fresh_index(&providers)?;
     if opts.pr.is_some() {
         idx.ensure_pr_links_fresh(&providers)?;
     }

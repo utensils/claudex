@@ -108,4 +108,4 @@ keeps output scannable.
 - **Stemming.** `migrat` matches `migration`, `migrated`, `migrates`. The
   porter stemmer is aggressive — you may get hits that look like near-misses.
 - **Freshness.** Search always calls `ensure_fresh` first, so hits reflect
-  state from at most 5 minutes ago. Run `scriber index` to force a sync.
+  state from at most 5 minutes ago. Run `scriber sync` to force a sync.

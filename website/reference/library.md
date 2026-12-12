@@ -32,7 +32,7 @@ Key types:
 - `Scriber` — owns an index handle and the configured providers.
 - `ScriberConfig` — optional state directory and provider list.
 - `QueryFilter` / `Filter` — provider, model, date, and on-disk filters.
-- `ProviderKind` / `Provider` — Claude, Codex, Copilot (CLI and VS Code), Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, and OpenClaw selectors.
+- `ProviderKind` / `Provider` — all 21 harnesses (`Claude`, `Codex`, `Copilot`, `CopilotVscode`, `OpenClaw`, `Pi`, `Omp`, `Gemini`, `OpenCode`, `Cline`, `Roo`, `Antigravity`, `Cursor`, `Goose`, `Zed`, `Kilo`, `Droid`, `Kiro`, `Vibe`, `Crush`, `OpenHands`).
 
 ## Additional sources
 
@@ -70,9 +70,8 @@ let filter = Filter {
 let sessions = cx.sessions(None, None, filter, 20)?;
 ```
 
-The facade includes summary, sessions, search, costs, tools, models, timeline,
-activity, provider status, retention stats, PRs, files, turn timing, session
-matches, and session detail.
+The facade includes `projects`, `summary`, `sessions`, `search`, `costs_by_project`, `costs_by_provider`, `costs_per_session`, `tools`, `models`, `timeline`,
+`activity`, `provider_status`, `retention_stats`, `prs`, `files`, `turns`, `session_matches`, and `session_detail`.
 
 ## Sync Behavior
 

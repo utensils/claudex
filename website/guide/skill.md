@@ -18,9 +18,10 @@ generates the skill from the live CLI (so it never drifts) and writes it into
 the right place for your harness — Claude Code, OpenAI Codex, Pi, or OpenClaw.
 
 ```bash
-scriber skills install --global              # personal: ~/.claude/skills/scriber
-scriber skills install                       # project-local: ./.claude/skills/scriber
-scriber skills install --target codex,pi,openclaw
+scriber skills install --global --target claude-code
+scriber skills install --global --target agents       # Codex, Antigravity, OpenCode shared standard
+scriber skills install --global --target antigravity  # ~/.gemini/skills/scriber
+scriber skills install --target claude-code,agents,antigravity,cursor,pi,openclaw
 ```
 
 Run `scriber skills generate` first if you want to review the files before they
@@ -44,9 +45,9 @@ Use `.claude/skills/scriber/` (no `~`) instead for a project-local skill.
 Once installed, you can invoke it directly:
 
 ```
-/scriber summary
+/scriber projects --worktrees
 /scriber search "schema migration"
-/scriber cost --project myrepo
+/scriber cost --by model --project myrepo
 ```
 
 Or just ask Claude naturally — it will invoke the skill automatically when your question is about

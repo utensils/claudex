@@ -62,7 +62,11 @@ pub fn run(raw: bool, follow: Option<&str>) -> Result<()> {
 }
 
 fn default_debug_log() -> Result<PathBuf> {
-    let dir = scriber::scriber_dir()?.join("debug");
+    default_debug_log_under(&scriber::scriber_dir()?)
+}
+
+fn default_debug_log_under(state_dir: &Path) -> Result<PathBuf> {
+    let dir = state_dir.join("debug");
     fs::create_dir_all(&dir)?;
     Ok(dir.join("latest.log"))
 }
@@ -367,33 +371,8 @@ mod tests {
     #[test]
     fn default_debug_log_creates_dir_and_returns_path() {
         let tmp = tempfile::TempDir::new().unwrap();
-        let _guard = HomeGuard::set(tmp.path());
-        let path = default_debug_log().unwrap();
-        assert_eq!(path, tmp.path().join(".scriber/debug/latest.log"));
+        let path = default_debug_log_under(tmp.path()).unwrap();
+        assert_eq!(path, tmp.path().join("debug/latest.log"));
         assert!(path.parent().unwrap().is_dir());
-    }
-
-    struct HomeGuard {
-        prev: Option<std::ffi::OsString>,
-    }
-    impl HomeGuard {
-        fn set(path: &Path) -> Self {
-            let prev = std::env::var_os("HOME");
-            // SAFETY: env mutation is not thread-safe; callers ensure
-            // this is used from a single test thread.
-            unsafe { std::env::set_var("HOME", path) };
-            Self { prev }
-        }
-    }
-    impl Drop for HomeGuard {
-        fn drop(&mut self) {
-            // SAFETY: see `set` above.
-            unsafe {
-                match self.prev.take() {
-                    Some(v) => std::env::set_var("HOME", v),
-                    None => std::env::remove_var("HOME"),
-                }
-            }
-        }
     }
 }

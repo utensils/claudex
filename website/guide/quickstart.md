@@ -7,7 +7,7 @@ OpenAI Codex, GitHub Copilot, Pi, or OpenClaw locally so there are transcripts t
 ## 1. See the dashboard
 
 ```bash
-scriber summary
+scriber stats
 ```
 
 You'll get one screenful: total sessions, today/this-week counts, cost totals,
@@ -64,8 +64,8 @@ line with the query highlighted.
 ## 5. Tool and model usage
 
 ```bash
-scriber tools --limit 15     # How often you reach for Bash, Edit, Read, ...
-scriber models               # Calls, token usage, cost per model
+scriber stats --tools --limit 15     # How often you reach for Bash, Edit, Read, ...
+scriber cost --by model               # Calls, token usage, cost per model
 ```
 
 ## 6. Export a session
@@ -94,7 +94,7 @@ scriber cost --json --limit 3 \
   | jq '.[] | {project, cost_usd}'
 
 # p95 turn duration for one project
-scriber turns --project scriber --json \
+scriber stats --turns --project scriber --json \
   | jq '.[0].p95_duration_ms'
 ```
 

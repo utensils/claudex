@@ -3,17 +3,15 @@ use chrono::{Datelike, Local, NaiveTime, TimeZone, Timelike, Utc};
 
 use crate::cli::ResolvedFilter;
 use crate::ui;
-use scriber::index::IndexStore;
 use scriber::providers::enabled_default;
 use scriber::time_utils::local_day_start_ms;
 
-pub fn run(monthly: f64, json: bool, filter: &ResolvedFilter) -> Result<()> {
+pub fn run(monthly: f64, project: Option<&str>, json: bool, filter: &ResolvedFilter) -> Result<()> {
     if !monthly.is_finite() || monthly <= 0.0 {
-        bail!("--monthly must be greater than 0 (and finite)");
+        bail!("--budget must be greater than 0 (and finite)");
     }
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
+    let idx = crate::commands::open_fresh_index(&providers)?;
 
     let today = Local::now().date_naive();
     let default_start = today
@@ -28,7 +26,7 @@ pub fn run(monthly: f64, json: bool, filter: &ResolvedFilter) -> Result<()> {
     let days_elapsed = (period_end - period_start).num_days().max(0) + 1;
     let days_in_month = days_in_month(period_end.year(), period_end.month()) as i64;
 
-    let totals = idx.query_spend_totals(None, &scoped)?;
+    let totals = idx.query_spend_totals(project, &scoped)?;
     let spent = totals.total_cost;
     let projected = if days_elapsed > 0 {
         spent / days_elapsed as f64 * days_in_month as f64

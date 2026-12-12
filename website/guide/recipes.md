@@ -16,7 +16,7 @@ Two conventions in use throughout:
 ### Grand total (formatted)
 
 ```bash
-scriber summary --json \
+scriber stats --json \
   | jq '.total_cost_usd' \
   | awk '{printf "$%\047.2f\n", $1}'
 ```
@@ -25,12 +25,12 @@ scriber summary --json \
 $33,187.40
 ```
 
-(Raw number for piping: `scriber summary --json | jq '.total_cost_usd'`.)
+(Raw number for piping: `scriber stats --json | jq '.total_cost_usd'`.)
 
 ### Cost this week
 
 ```bash
-scriber summary --json \
+scriber stats --json \
   | jq '.cost_this_week_usd' \
   | awk '{printf "$%\047.2f\n", $1}'
 ```
@@ -50,7 +50,7 @@ The text table already formats dollars and token counts — no jq needed.
 ### Which Opus variant cost the most?
 
 ```bash
-scriber models --json \
+scriber cost --by model --json \
   | jq '[.[] | select(.model_family == "Opus")]
         | sort_by(-.cost_usd)[0]
         | {model, sessions: .session_count, cost_usd: (.cost_usd * 100 | round / 100)}'
@@ -106,7 +106,7 @@ convert to seconds so the output is legible at a glance.
 ### One-line timing profile for a project
 
 ```bash
-scriber turns --project scriber --json \
+scriber stats --turns --project scriber --json \
   | jq -r '.[0] | "p50: \(.p50_duration_ms/1000 | round)s   p95: \(.p95_duration_ms/1000 | round)s   max: \(.max_duration_ms/1000 | round)s   (n=\(.turn_count))"'
 ```
 
@@ -117,7 +117,7 @@ p50: 66s   p95: 572s   max: 657s   (n=26)
 ### Projects with the slowest average turn
 
 ```bash
-scriber turns --json \
+scriber stats --turns --json \
   | jq -r 'sort_by(-.avg_duration_ms)[:5][]
            | "\(.avg_duration_ms/1000 | round | tostring + "s") \t \(.project)"'
 ```
@@ -135,22 +135,22 @@ scriber turns --json \
 ### Top 10 most-edited files
 
 ```bash
-scriber files --limit 10
+scriber stats --files --limit 10
 ```
 
 ### Files with 20+ edit events
 
 ```bash
-scriber files --json | jq -r '.[] | select(.modification_count >= 20) | .file_path'
+scriber stats --files --json | jq -r '.[] | select(.modification_count >= 20) | .file_path'
 ```
 
 ### Files touched by the most distinct sessions
 
-`scriber files --json` includes `distinct_session_count`, so you no longer
+`scriber stats --files --json` includes `distinct_session_count`, so you no longer
 need raw SQL for this:
 
 ```bash
-scriber files --json \
+scriber stats --files --json \
   | jq -r '.[] | select(.distinct_session_count >= 5) | [.file_path, .distinct_session_count] | @tsv'
 ```
 
@@ -159,13 +159,13 @@ scriber files --json \
 ### Inspect one session
 
 ```bash
-scriber session <session-id-prefix>
+scriber show <session-id-prefix>
 ```
 
 ### Pull just the files, tools, and stop reasons
 
 ```bash
-scriber session <session-id-prefix> --json \
+scriber show <session-id-prefix> --json \
   | jq '{files: .files_modified, tools: .tools, stop_reasons: .stop_reasons}'
 ```
 
@@ -198,13 +198,13 @@ scriber export <session-id-prefix> --format json \
 
 ## PRs
 
-`scriber prs` already deduplicates by `pr_url` — you get one row per unique
+`scriber stats --prs` already deduplicates by `pr_url` — you get one row per unique
 PR, with the most recent mention's timestamp.
 
 ### PRs this month
 
 ```bash
-scriber prs --json \
+scriber stats --prs --json \
   | jq -r --arg m "$(date +%Y-%m)" \
        '.[] | select(.timestamp | startswith($m))
               | "#\(.pr_number)  \(.pr_repository)  \(.pr_url)"'
@@ -219,7 +219,7 @@ scriber prs --json \
 ### PR count per project
 
 ```bash
-scriber prs --json \
+scriber stats --prs --json \
   | jq 'group_by(.project)
         | map({project: .[0].project, prs: length})
         | sort_by(-.prs)'
@@ -230,9 +230,9 @@ scriber prs --json \
 ### Markdown block for standup notes
 
 ```bash
-COST=$(scriber summary --json | jq '.cost_this_week_usd' \
+COST=$(scriber stats --json | jq '.cost_this_week_usd' \
          | awk '{printf "%\047.2f", $1}')
-scriber summary --json | jq -r --arg cost "$COST" '
+scriber stats --json | jq -r --arg cost "$COST" '
   "## Claude Code this week\n\n" +
   "- Sessions: \(.sessions_this_week)\n" +
   "- Cost:     $\($cost)\n" +

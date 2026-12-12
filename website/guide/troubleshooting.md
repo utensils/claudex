@@ -49,14 +49,14 @@ Without that flag, Claude Code doesn't dump anything to the watch path. See
 - FTS5 tokenizes words with the `porter unicode61` analyzer. Symbols like `{`,
   `[`, `.`, `/` aren't tokens — search for the word next to them instead.
 - Case-sensitive search falls back to a full file scan. Slower but authoritative.
-- Make sure the index is fresh: `scriber index`.
+- Make sure the index is fresh: `scriber sync`.
 
 ## Index seems stuck / wrong
 
 Nuke and rebuild:
 
 ```bash
-scriber index --force
+scriber sync --rebuild
 ```
 
 If that still looks wrong, run with `--no-index` to bypass the cache:
@@ -110,7 +110,7 @@ Make sure the directory is writable. If you want to redirect it, use
 
 ```bash
 export SCRIBER_DIR=/tmp/scriber
-scriber summary
+scriber stats
 ```
 
 ## Still stuck?

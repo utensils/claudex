@@ -1,133 +1,32 @@
-# `cost`
+# `scriber cost`
 
-Token usage and approximate cost, aggregated per project or per session.
+Unified spend, token, model, provider, timeline, and monthly budget analytics.
 
 ## Usage
 
 ```bash
-scriber cost [-p/--project <substr>] [--per-session]
-             [-l/--limit <n>] [--json] [--no-index]
+scriber cost [OPTIONS]
 ```
 
-## Flags
+## Options
 
-| Flag                       | Default | Description                                                   |
-| -------------------------- | ------- | ------------------------------------------------------------- |
-| `-p`, `--project <substr>` | —       | Filter by substring match on the project path.                |
-| `--per-session`            | off     | Break down per session instead of aggregating by project.     |
-| `-l`, `--limit <n>`        | `20`    | Maximum number of rows shown (the `TOTAL` row is unaffected). |
-| `--json`                   | off     | Emit JSON.                                                    |
-| `--no-index`               | off     | Scan JSONL files directly.                                    |
+- `-p, --project <SUBSTR>` — filter by project
+- `--by <DIMENSION>` — breakdown dimension: `project` (default), `model`, `provider`, `session`, `day`, `week`
+- `--budget [<USD>]` — monthly budget pacing & projection (omit value to use `monthly_budget_usd` from `config.json`)
+- `--plan <SPEC>` — subscription plan (`api` or `flat-monthly:USD`, e.g. `flat-monthly:250`)
+- `-l, --limit <N>` — maximum rows to display (default: `20`)
+- `--json` — emit machine-readable JSON
+- `--no-index` — scan Claude files directly (`--by project` and `--by session`)
+- Shared filters: `--provider`, `--model`, `--since`, `--until`, `--on-disk-only`
 
-### Shared filters
-
-Also accepts the cross-cutting [filter flags](/guide/providers) that every
-report shares: `--provider`, `--model`, `--since`, `--until`, and
-`--on-disk-only`.
-
-## Example
+## Examples
 
 ```bash
-# Top 10 projects by cost
-scriber cost --limit 10
-
-# Per-session breakdown for one project
-scriber cost --project scriber --per-session --limit 20
-
-# Total cost across everything, as a single number
-scriber cost --json --limit 1000 | jq '[.[].cost_usd] | add'
+scriber cost --since 30d
+scriber cost --by model --since 30d
+scriber cost --by provider --json
+scriber cost --by session --provider codex --model gpt-6
+scriber cost --by week --limit 12
+scriber cost --budget 250
+scriber cost --plan flat-monthly:250
 ```
-
-## The `TOTAL` row
-
-Both views end in a bold `TOTAL` row holding the **grand total across every
-matching project/session** — it is computed independently of `--limit`, so it
-always equals what [`models`](/commands/models) reports (and
-`SUM(token_usage.cost_usd)` over the same filter). When `--limit` hides some
-rows, a dim caption (`Showing top N of M …`) reconciles the visible rows with the
-full sum. `--json` is unaffected — it stays a flat per-row array with no totals
-object.
-
-## Columns (aggregated)
-
-| Column      | Source                                                                            |
-| ----------- | --------------------------------------------------------------------------------- |
-| Project     | Decoded project name.                                                             |
-| Sessions    | Number of sessions counted.                                                       |
-| Input       | Total input tokens.                                                               |
-| Output      | Total output tokens.                                                              |
-| Cache Write | Cache-write tokens.                                                               |
-| Cache Read  | Cache-read tokens.                                                                |
-| Model(s)    | Model families seen (Astra/Sol/Terra/Luna/Fable/Opus/Sonnet/Haiku/GPT-5/GPT-4/…). |
-| Cost (USD)  | Sum of per-message costs.                                                         |
-
-## Columns (per-session)
-
-| Column      | Source                         |
-| ----------- | ------------------------------ |
-| Project     | Decoded project name.          |
-| Session     | 8-character session ID prefix. |
-| Date        | First timestamp.               |
-| Model(s)    | One model family, or `Mixed`.  |
-| Input       | Input tokens for the session.  |
-| Output      | Output tokens for the session. |
-| Cache Write | Cache-write tokens.            |
-| Cache Read  | Cache-read tokens.             |
-| Cost (USD)  | Cost for the session.          |
-
-## JSON shape
-
-### Aggregated (default)
-
-```json
-[
-  {
-    "project": "/Users/you/projects/scriber",
-    "sessions": 123,
-    "input_tokens": 326297,
-    "output_tokens": 6679149,
-    "cache_creation_tokens": 80583078,
-    "cache_read_tokens": 7157509259,
-    "avg_cost_per_session_usd": 103.54,
-    "models": ["Opus", "Sonnet"],
-    "cost_usd": 12735.6563118
-  }
-]
-```
-
-Note: `models` is an **array of model-family names** (Astra / Sol / Terra / Luna /
-Fable / Opus / Sonnet / Haiku / GPT-5 / GPT-4 / …) for any model that
-contributed to the project's cost. Sorted by `cost_usd` descending.
-
-### Per-session (`--per-session`)
-
-```json
-[
-  {
-    "project": "/Users/you/projects/scriber",
-    "session_id": "f69d4985-f914-4968-81c0-009ea004fbc5",
-    "date": "2026-04-01T16:36:41.451+00:00",
-    "model": null,
-    "models": ["claude-opus-5", "claude-sonnet-5"],
-    "input_tokens": 34960,
-    "output_tokens": 483151,
-    "cache_creation_tokens": 4027298,
-    "cache_read_tokens": 893758965,
-    "cost_usd": 1452.91101
-  }
-]
-```
-
-`model` is populated only when the session used exactly one model. Mixed-model
-sessions expose their full set under `models`.
-
-## Notes
-
-- **Per-message pricing.** Each message is priced by _its own_ model. A
-  session that mixes Opus and Sonnet messages is priced correctly.
-- **Cache reads dominate long sessions.** Don't be surprised to see huge
-  `cache_read_tokens` — prompt caching means the same context is read from
-  cache repeatedly.
-- **Sub-cent values.** Costs below one cent render with four decimals so they
-  don't round to `$0.00`.
-- **See also:** [Pricing model](/reference/pricing), [`models`](/commands/models).

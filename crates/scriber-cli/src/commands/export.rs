@@ -94,10 +94,7 @@ fn resolve_indexed(
     project_filter: Option<&str>,
 ) -> Result<(IndexStore, Vec<IndexedSession>)> {
     let providers = enabled_default()?;
-    let mut idx = IndexStore::open()?;
-    if !providers.is_empty() {
-        idx.ensure_fresh(&providers)?;
-    }
+    let idx = crate::commands::open_fresh_index(&providers)?;
     let rows = idx.query_session_matches(selector, project_filter)?;
     Ok((idx, rows))
 }

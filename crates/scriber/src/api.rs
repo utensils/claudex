@@ -12,8 +12,9 @@ use anyhow::Result;
 use crate::filter::{ProviderKind, QueryFilter, ResolvedFilter};
 use crate::index::{
     ActivityData, CostSummary, FileModRow, IndexStore, IndexedSession, ModelUsageRow, PrLinkRow,
-    ProviderStatusRow, RetentionStats, SearchFtsOptions, SearchHit, SessionCostRow, SessionDetail,
-    SessionToolRow, SummaryData, TimelineRow, ToolRow, TurnStatsRow,
+    ProjectSummaryRow, ProviderCostRow, ProviderStatusRow, RetentionStats, SearchFtsOptions,
+    SearchHit, SessionCostRow, SessionDetail, SessionToolRow, SummaryData, TimelineRow, ToolRow,
+    TurnStatsRow,
 };
 use crate::providers::Provider as ProviderImpl;
 
@@ -142,6 +143,25 @@ impl Scriber {
             context: 0,
             limit,
         })
+    }
+
+    pub fn projects(
+        &mut self,
+        project: Option<&str>,
+        filter: QueryFilter,
+        limit: usize,
+    ) -> Result<Vec<ProjectSummaryRow>> {
+        let filter = self.prepare(filter)?;
+        self.index.query_projects(project, &filter, limit)
+    }
+
+    pub fn costs_by_provider(
+        &mut self,
+        project: Option<&str>,
+        filter: QueryFilter,
+    ) -> Result<Vec<ProviderCostRow>> {
+        let filter = self.prepare(filter)?;
+        self.index.query_cost_by_provider(project, &filter)
     }
 
     pub fn costs_by_project(

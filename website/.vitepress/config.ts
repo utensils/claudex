@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   title: 'scriber',
   description:
-    'Query, search, and analyze Claude Code, OpenAI Codex, Pi, and OpenClaw sessions from the command line. A Rust CLI that indexes all four providers into one SQLite database and exposes reports as subcommands.',
+    'Query, search, and analyze coding agent sessions across 21 harnesses (Claude Code, Codex, Antigravity, Cursor, Copilot, Goose, Zed, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo, Kilo, Droid, Kiro, Vibe, Crush, OpenHands, OpenClaw) from one fast Rust CLI.',
   base: '/scriber/',
 
   vite: {
@@ -15,19 +15,20 @@ export default defineConfig({
   },
 
   head: [
-    [
-      'link',
-      { rel: 'icon', href: '/scriber/favicon.svg', type: 'image/svg+xml' },
-    ],
+    ['link', { rel: 'icon', href: '/scriber/logo.jpg', type: 'image/jpeg' }],
     ['meta', { name: 'theme-color', content: '#D97757' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'scriber' }],
     [
       'meta',
+      { property: 'og:image', content: 'https://utensils.io/scriber/logo.jpg' },
+    ],
+    [
+      'meta',
       {
         property: 'og:description',
         content:
-          'Query, search, and analyze Claude Code, OpenAI Codex, Pi, and OpenClaw sessions from the command line.',
+          'Query, search, and analyze coding agent sessions across 21 harnesses with git worktree rollup and zstd-compressed SQLite + FTS5.',
       },
     ],
   ],
@@ -46,7 +47,7 @@ export default defineConfig({
   },
 
   themeConfig: {
-    logo: '/favicon.svg',
+    logo: '/logo.jpg',
     siteTitle: 'scriber',
 
     nav: [
@@ -92,7 +93,7 @@ export default defineConfig({
         },
         {
           text: 'Integrations',
-          items: [{ text: 'Claude Code Skill', link: '/guide/skill' }],
+          items: [{ text: 'Agent Skills', link: '/guide/skill' }],
         },
         {
           text: 'Reference',
@@ -104,29 +105,26 @@ export default defineConfig({
       ],
       '/commands/': [
         {
-          text: 'Commands',
+          text: 'Core Commands',
           items: [
             { text: 'Overview', link: '/commands/' },
-            { text: 'summary', link: '/commands/summary' },
+            { text: 'projects', link: '/commands/projects' },
             { text: 'sessions', link: '/commands/sessions' },
-            { text: 'session', link: '/commands/session' },
-            { text: 'cost', link: '/commands/cost' },
+            { text: 'show', link: '/commands/show' },
             { text: 'search', link: '/commands/search' },
-            { text: 'tools', link: '/commands/tools' },
-            { text: 'models', link: '/commands/models' },
-            { text: 'turns', link: '/commands/turns' },
-            { text: 'prs', link: '/commands/prs' },
-            { text: 'files', link: '/commands/files' },
-            { text: 'providers', link: '/commands/providers' },
-            { text: 'timeline', link: '/commands/timeline' },
-            { text: 'budget', link: '/commands/budget' },
-            { text: 'activity', link: '/commands/activity' },
+            { text: 'cost', link: '/commands/cost' },
+            { text: 'stats', link: '/commands/stats' },
             { text: 'export', link: '/commands/export' },
+            { text: 'sync', link: '/commands/sync' },
+          ],
+        },
+        {
+          text: 'System',
+          items: [
             { text: 'watch', link: '/commands/watch' },
-            { text: 'index', link: '/commands/index-cmd' },
-            { text: 'update', link: '/commands/update' },
-            { text: 'completions', link: '/commands/completions' },
             { text: 'skills', link: '/commands/skills' },
+            { text: 'completions', link: '/commands/completions' },
+            { text: 'update', link: '/commands/update' },
           ],
         },
       ],

@@ -244,11 +244,14 @@ scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
 - `crates/scriber/src/filter.rs` — shared provider/model/date/on-disk filter
   logic. CLI clap types convert into these library filters instead of
   duplicating business rules.
-- `crates/scriber/src/providers/{mod,claude,codex,copilot,copilot_vscode,openclaw,pi,omp,gemini,opencode,cline,additional}.rs`
-  — provider abstraction. `SessionProvider` + `Provider` enum discover each agent's
+- `crates/scriber/src/providers/{mod,claude,codex,copilot,copilot_vscode,openclaw,pi,omp,gemini,opencode,cline,antigravity,cursor,goose,zed,kilo,droid,kiro,vibe,crush,openhands,additional}.rs`
+  — provider abstraction covering all 21 harnesses. `SessionProvider` + `Provider` enum discover each agent's
   transcripts and normalize them to `ProviderRecord`. `providers/pr.rs` is the
   crate-internal GitHub PR link extractor that populates
-  `ProviderRecord::pr_links` (backs the `prs` command).
+  `ProviderRecord::pr_links` (backs `scriber stats --prs`).
+- `crates/scriber/src/project.rs` — 4-layer pure-Rust git-first project/worktree
+  normalizer (config overrides → `.git` file/dir walk + `remote.origin.url` →
+  transcript remote → multi-provider deleted-worktree path heuristics).
 - `crates/scriber/src/store.rs` — Claude session file discovery, project path
   decoding, and worktree canonicalization. `SessionStore::at(path)` is a
   test-only constructor.
@@ -273,10 +276,13 @@ scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
   claude-code --dir . --force`; a drift-guard test enforces it).
 - `crates/scriber-cli/src/ui.rs` — single home for every presentation concern:
   palette, table builder, spinner, number formatters, and color choice.
-- `crates/scriber-cli/src/commands/*.rs` — one module per subcommand:
-  `activity`, `budget`, `sessions`, `session`, `cost`, `search`, `tools`,
-  `watch`, `summary`, `export`, `index`, `timeline`, `providers`, `turns`,
-  `prs`, `files`, `models`, and `update`.
+- `crates/scriber-cli/src/commands/*.rs` — streamlined CLI modules (8 core + 4 system):
+  bare `scriber` (`dashboard`), `projects`, `sessions`, `show` (`session`),
+  `search`, `cost` (with `--by project|model|provider|session|day|week`,
+  `--budget`, `--plan`), `stats` (`summary`/`tools`/`files`/`prs`/`turns`/
+  `timeline`/`activity`), `export`, `sync` (with read-only `--status`/`--deep`,
+  `--prune`, `--vacuum`, `--rebuild`), plus System commands `watch`, `skills`,
+  `completions`, and `update`.
 - `crates/scriber/tests/*.rs` — library and index/provider integration tests,
   including API facade coverage and dependency hygiene.
 - `crates/scriber-cli/tests/*.rs` — end-to-end subprocess, completions, and
@@ -285,15 +291,23 @@ scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
 
 ### Key invariants
 
-- **Providers are first-class and additive.** Claude, Codex, Copilot (CLI and
-  VS Code), Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, and OpenClaw flow through the same `IndexStore` pipeline. `ensure_fresh` / `sync_now` /
-  `force_rebuild` take provider lists; default reporting spans every provider
-  whose root exists (`providers::enabled_default()`). Filtering happens at
-  query time (`--provider`), never at sync time — the index always holds
-  everything available.
+- **Providers are first-class and additive (21 harnesses).** Claude, Codex,
+  Copilot (CLI and VS Code), Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code,
+  OpenClaw, Antigravity, Cursor, Goose, Zed, Kilo Code, Factory Droid, Kiro,
+  Mistral Vibe, Crush, and OpenHands flow through the same `IndexStore` pipeline.
+  `ensure_fresh` / `sync_now` / `force_rebuild` take provider lists; default
+  reporting spans every provider whose root exists (`providers::enabled_default()`).
+  Filtering happens at query time (`--provider`), never at sync time — the index
+  always holds everything available.
+- **Schema v9 + zstd-compressed messages & contentless FTS5.** `messages` stores
+  zstd-compressed blobs (`content_zstd`) paired with a contentless FTS5 table
+  (`content='', contentless_delete=1`) and `AFTER DELETE` trigger; `sessions`
+  stores `raw_cwd`, `worktree_name`, and `repo_remote`. `IndexStore::open_at`
+  takes a fast read-only check path when schema/revisions are current; ingestion
+  uses bounded parallel waves (256 files/wave) and `BEGIN IMMEDIATE` transactions.
 - **Extra session directories are additive.** `config::SourceConfig` loads `config.json` from the state directory, `SCRIBER_CONFIG`, or CLI `--config`; repeatable global `--session-dir PROVIDER=PATH` adds directories for every provider. Relative config paths resolve beside the file. `AdditionalProvider` unions and deduplicates all sources before retention reconciliation; the complete root list stamps freshness. Database-backed providers override `source_fingerprint` for virtual session paths. Library callers can use `Scriber::with_sources`.
-- **The index is retentive, not a cache.** A session whose source file is archived or deleted is soft-deleted (`present_on_disk=0`, `archived_at` stamped) and RETAINED with its derived rows + FTS. The ONLY destructive path is `scriber index --force` (`force_rebuild`). Per-provider sync scoping (`WHERE provider = ?`) is mandatory so one provider's sync never archives another's rows.
-- **Index staleness window = 300 s** (`STALE_SECS`), tracked per provider (`last_sync:<id>` / `sessions_root:<id>` meta keys). `scriber index` forces sync; `scriber index --force` wipes and rebuilds.
+- **The index is retentive, not a cache.** A session whose source file is archived or deleted is soft-deleted (`present_on_disk=0`, `archived_at` stamped) and RETAINED with its derived rows + FTS. The ONLY destructive path is `scriber sync --rebuild` (`force_rebuild`). Per-provider sync scoping (`WHERE provider = ?`) is mandatory so one provider's sync never archives another's rows.
+- **Index staleness window = 300 s** (`STALE_SECS`), tracked per provider (`last_sync:<id>` / `sessions_root:<id>` meta keys). `scriber sync` forces sync; `scriber sync --rebuild` wipes and rebuilds; `scriber sync --status` is strictly read-only.
 - **Schema migrations are forward-only and non-destructive.** Bumping `SCHEMA_VERSION` runs the `migrate_schema` ladder (guarded `ALTER TABLE ADD COLUMN`) — never `DROP`, because retained data can't be rebuilt from disk. Add columns to the `CREATE TABLE IF NOT EXISTS` block AND an additive migration step, then bump the version.
 - **Every Claude read command still supports `--no-index`**, falling back to `parser::parse_session` with `ResolvedFilter::matches` applied in memory. The indexed path is the multi-provider one; `--no-index` is a Claude-only escape hatch.
 - **Filtering is centralized in `crates/scriber/src/filter.rs`.** The CLI owns

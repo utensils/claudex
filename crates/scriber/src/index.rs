@@ -524,6 +524,18 @@ pub struct ProjectCostRow {
     pub models: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ProviderCostRow {
+    pub provider: String,
+    pub session_count: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_creation_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cost_usd: f64,
+    pub models: Vec<String>,
+}
+
 /// Worktree-level breakdown within a canonical project.
 #[derive(Debug, Clone, Serialize)]
 pub struct WorktreeSummaryRow {
@@ -943,6 +955,7 @@ impl IndexStore {
                 .and_then(|s| s.parse::<i64>().ok())
                 .unwrap_or(0)
                 >= PROJECT_NORMALIZATION_REVISION
+            && self.meta_get("claudex_path_migration").as_deref() == Some("1")
         {
             return Ok(());
         }
@@ -1127,6 +1140,7 @@ impl IndexStore {
         self.reconcile_codex_identities()?;
         self.ensure_codex_fork_models_fresh()?;
         self.maybe_normalize_projects()?;
+        self.migrate_legacy_claudex_paths()?;
 
         // After migrating legacy v8 FTS content into compressed `messages`,
         // reclaim the ~1 GB of freed pages once so the DB shrinks immediately.
@@ -1136,6 +1150,92 @@ impl IndexStore {
                 .execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
         }
 
+        Ok(())
+    }
+
+    /// Lightweight read-only check for whether opening `db_path` will run a
+    /// one-time schema/compression/normalization upgrade (used by the CLI to
+    /// display a progress spinner before `IndexStore::open()` blocks).
+    pub fn needs_upgrade_at(db_path: &Path) -> bool {
+        if !db_path.is_file() {
+            return false;
+        }
+        let Ok(conn) = Connection::open_with_flags(
+            db_path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) else {
+            return false;
+        };
+        let get = |k: &str| -> Option<String> {
+            conn.query_row("SELECT value FROM meta WHERE key = ?1", params![k], |r| {
+                r.get(0)
+            })
+            .ok()
+        };
+        let schema_ok =
+            get("schema_version").and_then(|s| s.parse::<i64>().ok()) == Some(SCHEMA_VERSION);
+        let pricing_ok = get("pricing_revision")
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0)
+            >= PRICING_REVISION;
+        let norm_ok = get("project_normalization_revision")
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0)
+            >= PROJECT_NORMALIZATION_REVISION;
+        let path_ok = get("claudex_path_migration").as_deref() == Some("1");
+        !(schema_ok && pricing_ok && norm_ok && path_ok)
+    }
+
+    /// Returns true if any enabled provider is due for an incremental sync.
+    pub fn is_any_stale(&self, providers: &[Provider]) -> bool {
+        providers.iter().any(|p| self.provider_is_stale(p))
+    }
+
+    /// Rewrite stored `<home>/.claudex/...` paths in `sessions.file_path` and
+    /// `meta` (`sessions_root:*`) to `<home>/.scriber/...` so users upgrading
+    /// from legacy `claudex` with extra `sources/` directories inside
+    /// `~/.claudex` never trigger a needless full re-parse of tens of thousands
+    /// of already-indexed files.
+    fn migrate_legacy_claudex_paths(&self) -> Result<()> {
+        if self.meta_get("claudex_path_migration").as_deref() == Some("1") {
+            return Ok(());
+        }
+        if let Some(home) = dirs::home_dir() {
+            let legacy_prefix = format!("{}/.claudex/", home.display());
+            let new_prefix = format!("{}/.scriber/", home.display());
+            let legacy_like = format!("{legacy_prefix}%");
+            let tx = self.conn.unchecked_transaction()?;
+            // Update sessions.file_path only when the rewritten target does not
+            // already exist in `sessions` (avoids UNIQUE constraint conflicts).
+            tx.execute(
+                "UPDATE sessions
+                 SET file_path = ?2 || substr(file_path, length(?1) + 1)
+                 WHERE file_path LIKE ?3
+                   AND NOT EXISTS (
+                       SELECT 1 FROM sessions s2
+                       WHERE s2.file_path = ?2 || substr(sessions.file_path, length(?1) + 1)
+                   )",
+                params![legacy_prefix, new_prefix, legacy_like],
+            )?;
+            // Rewrite sessions_root:* stamps so extra dirs under ~/.claudex/
+            // immediately match the canonicalized ~/.scriber/ stamp.
+            tx.execute(
+                "UPDATE meta
+                 SET value = replace(value, ?1, ?2)
+                 WHERE key LIKE 'sessions_root:%' AND instr(value, ?1) > 0",
+                params![legacy_prefix, new_prefix],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('claudex_path_migration', '1')",
+                [],
+            )?;
+            tx.commit()?;
+        } else {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('claudex_path_migration', '1')",
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -2598,6 +2698,64 @@ impl IndexStore {
         Ok(result)
     }
 
+    pub fn query_cost_by_provider(
+        &self,
+        project_filter: Option<&str>,
+        filter: &ResolvedFilter,
+    ) -> Result<Vec<ProviderCostRow>> {
+        let fp = opt_like(project_filter);
+        let (pred, pred_params) = filter.sql_predicates("s");
+        let sql = format!(
+            r#"{LOGICAL_USAGE_CTE}
+               SELECT s.provider,
+                      COUNT(DISTINCT COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path)) AS session_count,
+                      COALESCE(SUM(t.input_tokens), 0),
+                      COALESCE(SUM(t.output_tokens), 0),
+                      COALESCE(SUM(t.cache_creation_tokens), 0),
+                      COALESCE(SUM(t.cache_read_tokens), 0),
+                      COALESCE(SUM(t.cost_usd), 0),
+                      GROUP_CONCAT(DISTINCT t.model)
+               FROM ranked_usage_sessions s
+               LEFT JOIN token_usage t ON t.session_id = s.id
+               WHERE s.usage_rank = 1
+                 AND (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ?){pred}
+               GROUP BY s.provider
+               ORDER BY COALESCE(SUM(t.cost_usd), 0) DESC, session_count DESC, s.provider ASC"#
+        );
+        let mut binds: Vec<SqlValue> = vec![fp.clone(), fp.clone(), fp];
+        binds.extend(pred_params);
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(binds), |row| {
+            let models_raw: Option<String> = row.get(7)?;
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, i64>(5)?,
+                row.get::<_, f64>(6)?,
+                models_raw,
+            ))
+        })?;
+
+        let mut result = Vec::new();
+        for row in rows {
+            let (provider, session_count, inp, out, cache_c, cache_r, cost, models_raw) = row?;
+            result.push(ProviderCostRow {
+                provider,
+                session_count,
+                input_tokens: inp,
+                output_tokens: out,
+                cache_creation_tokens: cache_c,
+                cache_read_tokens: cache_r,
+                cost_usd: cost,
+                models: model_families_from_concat(models_raw.as_deref()),
+            });
+        }
+        Ok(result)
+    }
+
     pub fn query_cost_per_session(
         &self,
         project_filter: Option<&str>,
@@ -2991,7 +3149,9 @@ impl IndexStore {
     }
 
     /// Fast 1-query spend & session-count aggregate (avoids running the 13-query
-    /// `query_summary` when only totals are needed, e.g. `budget`).
+    /// `query_summary` when only totals are needed, e.g. `budget`). Pushes date
+    /// and provider predicates BEFORE the deduplication window so SQLite uses
+    /// `idx_sessions_timestamp` instead of ranking the entire sessions table.
     pub fn query_spend_totals(
         &self,
         project_filter: Option<&str>,
@@ -3000,18 +3160,34 @@ impl IndexStore {
         let fp = opt_like(project_filter);
         let (pred, pred_params) = filter.sql_predicates("s");
         let sql = format!(
-            r#"{LOGICAL_USAGE_CTE},
-               filtered AS (
+            r#"WITH scoped AS (
                    SELECT s.id,
+                          s.provider,
+                          s.project_name,
+                          s.parent_session_id,
+                          s.session_id,
+                          s.file_path,
+                          s.present_on_disk,
+                          s.last_timestamp,
                           s.provider || char(31) || s.project_name || char(31)
                           || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path) AS logical_key,
-                          s.usage_rank
-                   FROM ranked_usage_sessions s
+                          CASE
+                              WHEN s.provider = 'claude'
+                               OR (s.provider = 'codex' AND s.parent_session_id IS NULL)
+                               OR s.session_id IS NULL
+                               OR s.session_id = ''
+                              THEN 1
+                              ELSE ROW_NUMBER() OVER (
+                                  PARTITION BY s.provider, s.session_id
+                                  ORDER BY s.present_on_disk DESC, COALESCE(s.last_timestamp, 0) DESC, s.id ASC
+                              )
+                          END AS usage_rank
+                   FROM sessions s
                    WHERE (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ?){pred}
                )
                SELECT COUNT(DISTINCT f.logical_key),
                       COALESCE(SUM(CASE WHEN f.usage_rank = 1 THEN t.cost_usd ELSE 0 END), 0.0)
-               FROM filtered f
+               FROM scoped f
                LEFT JOIN token_usage t ON t.session_id = f.id"#
         );
         let mut binds = vec![fp.clone(), fp.clone(), fp];

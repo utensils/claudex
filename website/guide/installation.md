@@ -185,7 +185,7 @@ full table.
 ```bash
 scriber --version
 scriber --help
-scriber summary        # first run will index ~/.claude/projects/
+scriber stats        # first run will index ~/.claude/projects/
 ```
 
 If `~/.claude/projects/` is empty (you've never run Claude Code), you'll see

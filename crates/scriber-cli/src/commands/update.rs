@@ -377,10 +377,13 @@ pub fn run(
     check: bool,
     force: bool,
     version: Option<String>,
+    json: bool,
     migrated_exe: Option<std::path::PathBuf>,
 ) -> Result<()> {
     let current = env!("CARGO_PKG_VERSION");
-    eprintln!("Current version: {current}");
+    if !json {
+        eprintln!("Current version: {current}");
+    }
 
     ensure_curl()?;
 
@@ -393,15 +396,65 @@ pub fn run(
             }
         }
         None => {
-            eprintln!("Checking for updates...");
+            if !json {
+                eprintln!("Checking for updates...");
+            }
             fetch_latest_tag()?
         }
     };
     let remote = target_tag.strip_prefix('v').unwrap_or(&target_tag);
 
+    // --check: report and exit without touching disk.
+    if check {
+        let exe_path = migrated_exe
+            .as_deref()
+            .map(Path::to_path_buf)
+            .or_else(|| std::env::current_exe().ok())
+            .and_then(|p| p.canonicalize().ok().or(Some(p)));
+        let kind = exe_path
+            .as_deref()
+            .map(detect_install_kind)
+            .unwrap_or(InstallKind::Managed);
+        let update_available = is_newer(current, remote);
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "current_version": current,
+                    "latest_version": remote,
+                    "latest_tag": target_tag,
+                    "update_available": update_available,
+                    "install_kind": kind.label(),
+                    "upgrade_hint": upgrade_hint(kind, &target_tag),
+                }))?
+            );
+            return Ok(());
+        }
+        if update_available {
+            eprintln!("→ New version available: {remote} (current: {current})");
+        } else if remote == current {
+            eprintln!("✓ Up to date ({current})");
+        } else {
+            eprintln!("→ Version {remote} is available (current: {current})");
+        }
+        return Ok(());
+    }
+
     // Short-circuit: already on the requested version, no --force.
     if !force && remote == current && version.is_none() {
-        eprintln!("✓ Already up to date ({current})");
+        if json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "current_version": current,
+                    "latest_version": remote,
+                    "updated": false,
+                    "status": "up_to_date",
+                }))?
+            );
+        } else {
+            eprintln!("✓ Already up to date ({current})");
+        }
         return Ok(());
     }
 
@@ -412,18 +465,6 @@ pub fn run(
     } else {
         "Downgrading"
     };
-
-    // --check: report and exit without touching disk.
-    if check {
-        if is_newer(current, remote) {
-            eprintln!("→ New version available: {remote} (current: {current})");
-        } else if remote == current {
-            eprintln!("✓ Up to date ({current})");
-        } else {
-            eprintln!("→ Version {remote} is available (current: {current})");
-        }
-        return Ok(());
-    }
 
     // From here on we write to disk — validate the install location.
     let exe_path = match migrated_exe {

@@ -16,6 +16,9 @@ pub struct SourceConfig {
     /// Optional worktree/path normalization overrides (`prefix` or `prefix*` → canonical project root).
     #[serde(default)]
     pub projects: BTreeMap<String, String>,
+    /// Optional default monthly budget in USD used by `scriber cost --budget`.
+    #[serde(default)]
+    pub monthly_budget_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

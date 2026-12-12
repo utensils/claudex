@@ -73,5 +73,5 @@ scriber sessions --json --limit 5
 - **Worktree aggregation.** Sessions from `~/.claude/worktrees/<branch>/…`
   display under the parent project with `(worktree)` appended.
 - **Session-ID prefix.** The 8-character prefix is enough to disambiguate
-  nearly all sessions. For [`session`](/commands/session) or
+  nearly all sessions. For [`show`](/commands/show) or
   [`export`](/commands/export), you can pass that prefix directly.

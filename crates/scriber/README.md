@@ -1,10 +1,8 @@
 # scriber
 
-Reusable Rust library for indexing and querying local agent coding sessions.
+Reusable Rust library for indexing and querying local coding-agent sessions across 21 harnesses.
 
-The crate reads Claude Code, OpenAI Codex, GitHub Copilot (CLI and VS Code), Pi, and OpenClaw transcripts through
-the same provider/index pipeline used by the CLI, then returns typed report
-structs instead of terminal-rendered tables.
+The crate reads Claude Code, OpenAI Codex, Antigravity, Cursor, GitHub Copilot (CLI and VS Code), Goose, Zed, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, Kilo Code, Factory Droid, Kiro, Mistral Vibe, Crush, OpenHands, and OpenClaw transcripts through the same provider/index pipeline used by the CLI, normalizes git worktrees into canonical projects, and returns typed report structs.
 
 ## Install
 

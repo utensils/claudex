@@ -23,7 +23,7 @@ across every provider.
  ~/.openclaw/agents/*/sessions (OpenClaw)           ┘
          │
          ▼
- scriber providers  →  SQLite index (~/.scriber/index.db)
+ scriber sync --status  →  SQLite index (~/.scriber/index.db)
          │
          ▼
  scriber <subcommand>  →  table + palette on TTY, --json for pipelines
