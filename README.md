@@ -82,7 +82,7 @@ Pick one. All paths are covered in depth in the [installation guide](https://ute
 curl -fsSL https://raw.githubusercontent.com/utensils/scriber/main/install.sh | sh
 ```
 
-Fetches a prebuilt, stripped, SHA256-verified binary into `~/.local/bin/scriber`. Override with `SCRIBER_VERSION=v0.17.1` or `SCRIBER_INSTALL_DIR=/usr/local/bin`. <!-- x-release-plz-version -->
+Fetches a prebuilt, stripped, SHA256-verified binary into `~/.local/bin/scriber`. Override with `SCRIBER_VERSION=v0.18.0` or `SCRIBER_INSTALL_DIR=/usr/local/bin`. <!-- x-release-plz-version -->
 
 ### Cargo
 
@@ -94,7 +94,7 @@ cargo install scriber-cli
 
 ```toml
 [dependencies]
-scriber = "0.17.1" # x-release-plz-version
+scriber = "0.18.0" # x-release-plz-version
 ```
 
 ```rust

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases are managed by [release-plz](https://release-plz.dev/),
 which prepends each new version below from the Conventional Commits landed on `main`.
 
+## [0.18.0](https://github.com/utensils/scriber/compare/v0.17.1...v0.18.0) - 2026-12-12
+
+### Added
+
+- *(pricing)* add GPT-6.3 Astra and Astra Healthcare support ([#112](https://github.com/utensils/scriber/pull/112))
+
 ## [0.17.1](https://github.com/utensils/scriber/compare/v0.17.0...v0.17.1) - 2026-12-12
 
 ### Fixed

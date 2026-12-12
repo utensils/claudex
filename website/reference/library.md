@@ -8,7 +8,7 @@ terminal-rendered strings.
 
 ```toml
 [dependencies]
-scriber = "0.17.1" # x-release-plz-version
+scriber = "0.18.0" # x-release-plz-version
 ```
 
 ## Facade
