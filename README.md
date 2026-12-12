@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.jpg" alt="scriber logo" width="220" />
+  <img src="assets/logo.svg" alt="scriber logo" width="180" />
 </p>
 
 <h1 align="center">scriber</h1>

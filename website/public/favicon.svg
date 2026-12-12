@@ -1,6 +1,170 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect x="4" y="4" width="56" height="56" rx="14" fill="#1E1A17"/>
-  <rect x="4" y="4" width="56" height="56" rx="14" stroke="#D97757" stroke-width="2"/>
-  <path d="M18 24 L26 32 L18 40" stroke="#D97757" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="30" y1="42" x2="46" y2="42" stroke="#F0EEE6" stroke-width="3.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="54 96 370 370" fill="none">
+  <defs>
+    <!-- Warm copper/terracotta arc gradient (vibrant on both light and dark themes) -->
+    <linearGradient id="arcGrad" x1="120" y1="150" x2="365" y2="395" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D97757" stop-opacity="0.18" />
+      <stop offset="22%" stop-color="#E5805C" stop-opacity="0.96" />
+      <stop offset="56%" stop-color="#F29E74" stop-opacity="1" />
+      <stop offset="84%" stop-color="#DC7652" stop-opacity="0.92" />
+      <stop offset="100%" stop-color="#C96442" stop-opacity="0.14" />
+    </linearGradient>
+
+    <!-- Pure SVG 1.1 glow filter (universal across browsers, GitHub, Inkscape) -->
+    <filter id="arcGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+
+    <!-- Subtle warm radial glow where the scribe tip etches the arc -->
+    <radialGradient id="tipGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#FFE6D5" stop-opacity="0.95" />
+      <stop offset="45%" stop-color="#F09468" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#D97757" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- Brushed machined steel barrel gradient -->
+    <linearGradient id="steelBody" x1="0" y1="-26" x2="0" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E6ECF3" />
+      <stop offset="24%" stop-color="#BCC7D4" />
+      <stop offset="55%" stop-color="#8C99A8" />
+      <stop offset="84%" stop-color="#616D7B" />
+      <stop offset="100%" stop-color="#48525F" />
+    </linearGradient>
+
+    <!-- Slightly darker steel for knurled grip -->
+    <linearGradient id="steelKnurl" x1="0" y1="-26" x2="0" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CED7E2" />
+      <stop offset="35%" stop-color="#98A4B3" />
+      <stop offset="72%" stop-color="#667281" />
+      <stop offset="100%" stop-color="#46505D" />
+    </linearGradient>
+
+    <!-- Tapered hardened-steel tip gradient -->
+    <linearGradient id="steelTip" x1="-145" y1="-12" x2="-145" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F1F5F9" />
+      <stop offset="48%" stop-color="#A3B0BE" />
+      <stop offset="100%" stop-color="#4E5865" />
+    </linearGradient>
+
+    <clipPath id="knurlClip">
+      <rect x="-82" y="-22" width="84" height="44" />
+    </clipPath>
+  </defs>
+
+  <!-- Etched glowing copper/terracotta tapered crescent arc -->
+  <g filter="url(#arcGlow)">
+    <path
+      d="M 278 134
+         C 178 139 108 202 110 288
+         C 112 362 178 406 264 401
+         C 314 398 358 383 392 360
+         C 358 391 310 415 256 418
+         C 162 423 90 369 88 288
+         C 86 196 168 129 278 134 Z"
+      fill="url(#arcGrad)"
+    />
+  </g>
+
+  <!-- Subtle warm etch glow right under the scribe tip -->
+  <circle cx="151" cy="383" r="22" fill="url(#tipGlow)" />
+
+  <!-- Precision machinist's scribe rotated at -45 deg, tip etching the arc at (151, 383) -->
+  <g transform="translate(270 264) rotate(-45)">
+    <!-- Soft ground shadow baked in pure SVG 1.1 (no feDropShadow) -->
+    <g transform="translate(0 7)" opacity="0.18">
+      <path d="M -168,0 L -122,-9 L -84,-24 L 118,-24 L 118,-20 L 132,-20 L 132,-24 L 154,-24 L 166,-14 L 166,14 L 154,24 L 132,24 L 132,20 L 118,20 L 118,24 L -84,24 L -122,9 Z" fill="#0F172A" />
+    </g>
+
+    <!-- Hardened needle tip -->
+    <polygon
+      points="-168,0 -122,-8.5 -122,8.5"
+      fill="url(#steelTip)"
+      stroke="#2B333E"
+      stroke-width="2.6"
+      stroke-linejoin="round"
+    />
+    <!-- Tip specular highlight -->
+    <line x1="-160" y1="-1" x2="-123" y2="-4.5" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1.6" stroke-linecap="round" />
+
+    <!-- Tapered nose cone -->
+    <polygon
+      points="-122,-8.5 -84,-23 -84,23 -122,8.5"
+      fill="url(#steelBody)"
+      stroke="#2B333E"
+      stroke-width="3"
+      stroke-linejoin="round"
+    />
+    <line x1="-119" y1="-6" x2="-86" y2="-18" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="2.5" stroke-linecap="round" />
+
+    <!-- Knurled grip barrel -->
+    <rect
+      x="-84"
+      y="-23"
+      width="86"
+      height="46"
+      fill="url(#steelKnurl)"
+      stroke="#2B333E"
+      stroke-width="3"
+    />
+
+    <!-- Diamond knurl crosshatching clipped cleanly inside the grip -->
+    <g clip-path="url(#knurlClip)" stroke="#2A323D" stroke-opacity="0.48" stroke-width="2">
+      <line x1="-102" y1="26" x2="-52" y2="-26" />
+      <line x1="-88" y1="26" x2="-38" y2="-26" />
+      <line x1="-74" y1="26" x2="-24" y2="-26" />
+      <line x1="-60" y1="26" x2="-10" y2="-26" />
+      <line x1="-46" y1="26" x2="4" y2="-26" />
+      <line x1="-32" y1="26" x2="18" y2="-26" />
+      <line x1="-18" y1="26" x2="32" y2="-26" />
+      <line x1="-102" y1="-26" x2="-52" y2="26" />
+      <line x1="-88" y1="-26" x2="-38" y2="26" />
+      <line x1="-74" y1="-26" x2="-24" y2="26" />
+      <line x1="-60" y1="-26" x2="-10" y2="26" />
+      <line x1="-46" y1="-26" x2="4" y2="26" />
+      <line x1="-32" y1="-26" x2="18" y2="26" />
+      <line x1="-18" y1="-26" x2="32" y2="26" />
+    </g>
+
+    <!-- Main smooth machined shaft -->
+    <rect
+      x="2"
+      y="-23"
+      width="116"
+      height="46"
+      fill="url(#steelBody)"
+      stroke="#2B333E"
+      stroke-width="3"
+    />
+    <!-- Top specular highlight ridge along shaft -->
+    <rect x="7" y="-17" width="106" height="6" rx="3" fill="#FFFFFF" fill-opacity="0.42" />
+
+    <!-- Recessed collar groove -->
+    <rect
+      x="118"
+      y="-19"
+      width="14"
+      height="38"
+      fill="#4D5765"
+      stroke="#2B333E"
+      stroke-width="3"
+    />
+
+    <!-- Chamfered pommel / end cap -->
+    <path
+      d="M 132,-23 L 154,-23 L 166,-14 L 166,14 L 154,23 L 132,23 Z"
+      fill="url(#steelBody)"
+      stroke="#2B333E"
+      stroke-width="3"
+      stroke-linejoin="round"
+    />
+    <!-- Pommel highlight -->
+    <line x1="137" y1="-16" x2="153" y2="-16" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="3" stroke-linecap="round" />
+
+    <!-- Collar seam lines -->
+    <line x1="2" y1="-23" x2="2" y2="23" stroke="#2B333E" stroke-width="3" />
+    <line x1="-84" y1="-23" x2="-84" y2="23" stroke="#2B333E" stroke-width="3" />
+  </g>
 </svg>

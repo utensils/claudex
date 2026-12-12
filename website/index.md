@@ -3,14 +3,14 @@ layout: home
 
 hero:
   name: scriber
-  text: Query your AI coding sessions
+  text: Precision telemetry for your AI coding sessions
   tagline:
-    A fast Rust CLI that indexes local transcripts from 21 coding-agent harnesses
-    — Claude Code, Codex, Antigravity, Cursor, Copilot, Goose, Zed, Pi, OMP,
-    Gemini CLI, OpenCode, Cline, Roo, Kilo, Droid, Kiro, Vibe, Crush, OpenHands,
-    and OpenClaw — into one zstd-compressed SQLite + FTS5 index with git worktree rollups.
+    One fast Rust CLI & MCP server indexing local transcripts across 21 coding-agent
+    harnesses — Claude Code, Codex, Antigravity, Cursor, Copilot, Goose, Zed, Pi, OMP,
+    Gemini CLI, OpenCode, Cline, Roo, Kilo, Droid, Kiro, Vibe, Crush, OpenHands, and
+    OpenClaw — with git worktree rollups and zstd-compressed FTS5 search.
   image:
-    src: /logo.jpg
+    src: /logo.svg
     alt: scriber logo
   actions:
     - theme: brand
@@ -20,11 +20,14 @@ hero:
       text: Commands
       link: /commands/
     - theme: alt
+      text: MCP Server
+      link: /commands/mcp
+    - theme: alt
       text: GitHub
       link: https://github.com/utensils/scriber
 
 features:
-  - title: 21 providers, one index
+  - title: 21 harnesses, one index
     details:
       Claude Code, Codex, Antigravity, Cursor, Copilot (CLI & VS Code), Goose,
       Zed, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo, Kilo, Droid, Kiro, Vibe,
@@ -34,53 +37,86 @@ features:
       Linked git worktrees, subdirectories, and deleted ephemeral worktrees
       automatically resolve to their canonical repository. Inspect rollups with
       scriber projects --worktrees.
-  - title: Additive & retentive
-    details: Archive or delete a session from disk and its indexed metadata and
-      zstd-compressed messages stay searchable and exportable forever.
-  - title: Streamlined CLI
-    details: Bare scriber opens an instant 7-day dashboard. Eight core commands
-      (projects, sessions, show, search, cost, stats, export, sync) plus four
-      system tools cover every workflow with --json support.
-  - title: Millisecond warm queries
+  - title: Built-in stdio MCP server
     details:
-      Zstd-compressed messages, contentless FTS5, bounded parallel wave sync,
-      and read-only fast-path opens deliver 13×–360× faster warm queries and ~40% smaller indexes.
-  - title: Honest pricing math
+      Run scriber mcp to expose 6 read-only, token-budgeted tools directly to
+      Claude Code, Cursor, Antigravity, Codex, and Zed — zero shell-escaping needed.
+  - title: Millisecond queries, -40% disk
     details:
-      Claude Fable/Opus/Sonnet/Haiku, OpenAI GPT-6/5/4/o-series, Gemini 4/3/2,
-      Grok, DeepSeek, and Mistral tiers plus effort/tier suffix matching. Provider-reported
-      costs are trusted verbatim; local and :free models price at $0.
-  - title: Full-text & case-sensitive search
+      Schema v10 zstd-compressed messages, contentless FTS5, covering indexes,
+      and fast read-only opens deliver 13×–360× faster warm queries on multi-GB histories.
+  - title: Additive, retentive & mergeable
     details:
-      Contentless FTS5 search across every user and assistant message in all 21
-      providers, with --case-sensitive, --context, --role, --tool, --file, and --pr facets.
-  - title: Single binary, no daemon
+      Archived or deleted transcripts stay searchable and exportable forever.
+      Merge multi-machine databases read-only with scriber sync --merge <other-index.db>.
+  - title: Honest & customizable pricing
     details:
-      Lean 5.3 MB native binary with bundled SQLite and zstd. Runs on Linux and
-      macOS via install.sh, Cargo, AUR, or Nix flake.
+      Up-to-date Claude, OpenAI, Gemini, Grok, DeepSeek, and Mistral rate cards
+      plus custom pricing_overrides in config.json and budget alert hooks in scriber watch.
+  - title: Cross-harness canonical telemetry
+    details:
+      Outlier-resistant median turn latency (p50) and --canonical grouping unify
+      Bash/exec/run_command, Read/read_file, and stop reasons across every agent.
+  - title: Single ~6 MB binary, no daemon
+    details:
+      Bundled SQLite and zstd with zero runtime dependencies. Install on Linux or
+      macOS via install.sh, Cargo, AUR (scriber-bin / scriber), or Nix flake.
 ---
+
+<div class="scriber-metrics">
+  <div class="scriber-metric">
+    <div class="scriber-metric-value">21</div>
+    <div class="scriber-metric-label">Coding-agent harnesses</div>
+  </div>
+  <div class="scriber-metric">
+    <div class="scriber-metric-value">-40%</div>
+    <div class="scriber-metric-label">Smaller zstd + FTS5 index</div>
+  </div>
+  <div class="scriber-metric">
+    <div class="scriber-metric-value">~6 MB</div>
+    <div class="scriber-metric-label">Single native Rust binary</div>
+  </div>
+  <div class="scriber-metric">
+    <div class="scriber-metric-value">&lt;10 ms</div>
+    <div class="scriber-metric-label">Warm budget &amp; session queries</div>
+  </div>
+  <div class="scriber-metric">
+    <div class="scriber-metric-value">MCP</div>
+    <div class="scriber-metric-label">Built-in stdio agent server</div>
+  </div>
+</div>
 
 ## At a glance
 
-<div class="terminal">
+<div class="terminal-window">
+  <div class="terminal-chrome">
+    <span class="terminal-dot copper"></span>
+    <span class="terminal-dot"></span>
+    <span class="terminal-dot"></span>
+    <span class="terminal-title">scriber — local multi-harness analytics</span>
+  </div>
+  <div class="terminal">
+<span class="comment"># Instant 7-day executive dashboard</span><br>
 <span class="prompt">$</span> scriber<br>
+<span class="accent">scriber</span>  <span class="out">21,719 sessions (14 today · 66 this week)  ·  </span><span class="green">$7,763.49</span><span class="out"> this week</span><br>
 <br>
-<span class="comment"># Canonical projects with worktrees rolled up</span><br>
+<span class="comment"># Canonical repositories with ephemeral worktrees rolled up</span><br>
 <span class="prompt">$</span> scriber projects --worktrees --since 30d<br>
 <br>
-<span class="comment"># Spend by model or provider over the last 30 days</span><br>
-<span class="prompt">$</span> scriber cost --by model --since 30d<br>
-<span class="prompt">$</span> scriber cost --by provider --since 30d<br>
+<span class="comment"># Cross-harness canonical tool &amp; stop-reason breakdown + p50 turn latency</span><br>
+<span class="prompt">$</span> scriber stats --tools --canonical<br>
 <br>
-<span class="comment"># Monthly budget pacing</span><br>
+<span class="comment"># Spend by model, provider, or monthly budget pacing</span><br>
+<span class="prompt">$</span> scriber cost --by provider --since 30d<br>
 <span class="prompt">$</span> scriber cost --budget 250<br>
 <br>
-<span class="comment"># Full-text search across all 21 harnesses</span><br>
+<span class="comment"># Full-text search across all 21 harnesses (including deleted/retained transcripts)</span><br>
 <span class="prompt">$</span> scriber search "migration" --context 1<br>
 <br>
-<span class="comment"># Inspect or export any live or retained session</span><br>
-<span class="prompt">$</span> scriber show &lt;session-prefix&gt; --messages<br>
-<span class="prompt">$</span> scriber export &lt;session-prefix&gt; --json &gt; session.json<br>
+<span class="comment"># Merge another workstation's index or expose native MCP tools</span><br>
+<span class="prompt">$</span> scriber sync --merge ~/backups/workstation-index.db<br>
+<span class="prompt">$</span> scriber mcp<br>
+  </div>
 </div>
 
 ## Install
@@ -89,10 +125,13 @@ features:
 # Prebuilt binary (macOS + Linux)
 curl -fsSL https://raw.githubusercontent.com/utensils/scriber/main/install.sh | sh
 
-# With Cargo
+# Cargo
 cargo install scriber-cli
 
-# Or with Nix flakes
+# Arch Linux (AUR)
+yay -S scriber-bin   # or `scriber` to build from source
+
+# Nix flake
 nix run github:utensils/scriber
 ```
 
@@ -103,7 +142,7 @@ shell-completion setup.
 
 - **New here?** Start with [What is scriber?](/guide/) and
   [Quickstart](/guide/quickstart).
-- **Explore commands:** Jump to [Commands overview](/commands/).
+- **Explore commands:** Jump to [Commands overview](/commands/) or [MCP server](/commands/mcp).
 - **Piping to jq or embedding in Rust?** See
   [JSON output](/guide/json-output) and the
   [Library API](/reference/library).

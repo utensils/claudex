@@ -6,6 +6,7 @@ export default defineConfig({
   description:
     'Query, search, and analyze coding agent sessions across 21 harnesses (Claude Code, Codex, Antigravity, Cursor, Copilot, Goose, Zed, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo, Kilo, Droid, Kiro, Vibe, Crush, OpenHands, OpenClaw) from one fast Rust CLI.',
   base: '/scriber/',
+  appearance: 'dark',
 
   vite: {
     plugins: [tailwindcss()],
@@ -15,13 +16,16 @@ export default defineConfig({
   },
 
   head: [
-    ['link', { rel: 'icon', href: '/scriber/logo.jpg', type: 'image/jpeg' }],
-    ['meta', { name: 'theme-color', content: '#D97757' }],
+    [
+      'link',
+      { rel: 'icon', href: '/scriber/favicon.svg', type: 'image/svg+xml' },
+    ],
+    ['meta', { name: 'theme-color', content: '#0B0E13' }],
     ['meta', { property: 'og:type', content: 'website' }],
     ['meta', { property: 'og:title', content: 'scriber' }],
     [
       'meta',
-      { property: 'og:image', content: 'https://utensils.io/scriber/logo.jpg' },
+      { property: 'og:image', content: 'https://utensils.io/scriber/logo.png' },
     ],
     [
       'meta',
@@ -47,7 +51,7 @@ export default defineConfig({
   },
 
   themeConfig: {
-    logo: '/logo.jpg',
+    logo: '/logo.svg',
     siteTitle: 'scriber',
 
     nav: [

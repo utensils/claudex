@@ -1,112 +1,333 @@
 @import 'tailwindcss';
 
 /*
- * scriber — Anthropic / Claude palette
+ * scriber — Machined Steel & Etched Copper design system
  *
- * Brand: warm coral on cream by day, warm coral on near-black by night.
- *   coral-500  #D97757   (Claude signature)
- *   coral-600  #C15F3C
- *   coral-700  #A64824
- *   cream      #F0EEE6   (Anthropic paper)
- *   ink        #1E1A17   (warm near-black)
- *   char       #141110   (deeper ink)
+ * Directly matched to the Scriber precision-scribe SVG logo:
+ *   Obsidian steel canvas  #0B0E13  /  Brushed aluminum light  #F6F8FA
+ *   Steel highlights       #E6ECF3  /  Machined slate          #8C99A8
+ *   Etched copper core     #E27D5B  /  Luminous arc highlight  #F29E74
+ *   Forged copper deep     #C8603D
  */
 
 :root {
-  --scriber-coral: #d97757;
-  --scriber-coral-soft: #e8a388;
-  --scriber-coral-deep: #c15f3c;
-  --scriber-coral-ink: #a64824;
-  --scriber-cream: #f0eee6;
-  --scriber-cream-soft: #f7f5ee;
-  --scriber-ink: #1e1a17;
-  --scriber-char: #141110;
-  --scriber-stone: #52524c;
+  --scriber-copper: #e27d5b;
+  --scriber-copper-bright: #f29e74;
+  --scriber-copper-deep: #c8603d;
+  --scriber-copper-ink: #a8492a;
 
-  /* VitePress brand tokens */
-  --vp-c-brand-1: #c15f3c;
-  --vp-c-brand-2: #d97757;
-  --vp-c-brand-3: #a64824;
-  --vp-c-brand-soft: rgba(217, 119, 87, 0.14);
+  --scriber-steel-50: #f6f8fa;
+  --scriber-steel-100: #eef2f6;
+  --scriber-steel-200: #d5dde6;
+  --scriber-steel-400: #8c99a8;
+  --scriber-steel-600: #4b5768;
+  --scriber-steel-800: #1c232d;
+  --scriber-steel-900: #11161f;
+  --scriber-steel-950: #0b0e13;
 
-  /* Warm surfaces */
-  --vp-c-bg: #fbf9f4;
-  --vp-c-bg-alt: var(--scriber-cream);
-  --vp-c-bg-soft: #f5f2e9;
+  /* Typography */
+  --vp-font-family-base:
+    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --vp-font-family-mono:
+    'JetBrains Mono', 'SF Mono', 'Fira Code', ui-monospace, SFMono-Regular,
+    Menlo, Monaco, Consolas, monospace;
+
+  /* VitePress brand tokens (light) */
+  --vp-c-brand-1: var(--scriber-copper-deep);
+  --vp-c-brand-2: var(--scriber-copper);
+  --vp-c-brand-3: var(--scriber-copper-ink);
+  --vp-c-brand-soft: rgba(226, 125, 91, 0.13);
+
+  /* Brushed aluminum light surfaces */
+  --vp-c-bg: #f6f8fa;
+  --vp-c-bg-alt: #eef2f6;
+  --vp-c-bg-soft: #eaeff4;
   --vp-c-bg-elv: #ffffff;
+  --vp-c-divider: #d8e0e9;
+  --vp-c-border: #ced7e2;
+  --vp-c-text-1: #171e28;
+  --vp-c-text-2: #4b5768;
+  --vp-c-text-3: #6c7a8c;
 
-  /* Hero gradient — coral to deeper coral, cream highlight */
+  /* Hero typography & luminous copper aura */
   --vp-home-hero-name-color: transparent;
   --vp-home-hero-name-background: linear-gradient(
-    120deg,
-    #a64824 0%,
-    #d97757 55%,
-    #e8a388 100%
+    125deg,
+    #1c232d 0%,
+    #48525f 36%,
+    #c8603d 74%,
+    #e27d5b 100%
   );
   --vp-home-hero-image-background-image:
     radial-gradient(
-      circle at 30% 30%,
-      rgba(217, 119, 87, 0.28) 0%,
-      transparent 55%
+      circle at 42% 58%,
+      rgba(226, 125, 91, 0.34) 0%,
+      transparent 56%
     ),
     radial-gradient(
-      circle at 70% 70%,
-      rgba(193, 95, 60, 0.22) 0%,
-      transparent 60%
+      circle at 64% 34%,
+      rgba(140, 153, 168, 0.28) 0%,
+      transparent 52%
     );
-  --vp-home-hero-image-filter: blur(52px);
+  --vp-home-hero-image-filter: blur(56px);
 
   /* Buttons */
-  --vp-button-brand-border: var(--scriber-coral-deep);
+  --vp-button-brand-border: var(--scriber-copper-deep);
   --vp-button-brand-text: #ffffff;
-  --vp-button-brand-bg: var(--scriber-coral-deep);
-  --vp-button-brand-hover-border: var(--scriber-coral-ink);
+  --vp-button-brand-bg: linear-gradient(180deg, #e27d5b 0%, #c8603d 100%);
+  --vp-button-brand-hover-border: var(--scriber-copper-ink);
   --vp-button-brand-hover-text: #ffffff;
-  --vp-button-brand-hover-bg: var(--scriber-coral-ink);
-  --vp-button-brand-active-border: var(--scriber-coral-ink);
+  --vp-button-brand-hover-bg: var(--scriber-copper-ink);
+  --vp-button-brand-active-border: var(--scriber-copper-ink);
   --vp-button-brand-active-text: #ffffff;
-  --vp-button-brand-active-bg: var(--scriber-coral-ink);
+  --vp-button-brand-active-bg: var(--scriber-copper-ink);
+
+  --vp-button-alt-bg: #ffffff;
+  --vp-button-alt-border: #cdd6e0;
+  --vp-button-alt-text: #1c232d;
+  --vp-button-alt-hover-bg: #eef2f6;
+  --vp-button-alt-hover-border: #9aa7b8;
+  --vp-button-alt-hover-text: #0b0e13;
 
   /* Code */
-  --vp-code-block-bg: #faf7ef;
-  --vp-code-line-highlight-color: rgba(217, 119, 87, 0.1);
+  --vp-code-block-bg: #ffffff;
+  --vp-code-line-highlight-color: rgba(226, 125, 91, 0.1);
+  --vp-c-text-code: var(--scriber-copper-ink);
 }
 
 .dark {
-  --vp-c-brand-1: #e8a388;
-  --vp-c-brand-2: #d97757;
-  --vp-c-brand-3: #c15f3c;
-  --vp-c-brand-soft: rgba(232, 163, 136, 0.14);
+  --vp-c-brand-1: var(--scriber-copper-bright);
+  --vp-c-brand-2: var(--scriber-copper);
+  --vp-c-brand-3: var(--scriber-copper-deep);
+  --vp-c-brand-soft: rgba(242, 158, 116, 0.14);
 
-  --vp-c-bg: var(--scriber-char);
-  --vp-c-bg-alt: var(--scriber-ink);
-  --vp-c-bg-soft: #1f1a16;
-  --vp-c-bg-elv: #231d18;
+  /* Obsidian machined-steel dark surfaces */
+  --vp-c-bg: #0b0e13;
+  --vp-c-bg-alt: #0f131b;
+  --vp-c-bg-soft: #131924;
+  --vp-c-bg-elv: #171e2b;
+  --vp-c-divider: #1f2735;
+  --vp-c-border: #273142;
+  --vp-c-text-1: #e6ecf3;
+  --vp-c-text-2: #9aa7b8;
+  --vp-c-text-3: #6c7a8e;
 
-  --vp-button-brand-text: #1a120e;
-  --vp-button-brand-bg: #e8a388;
-  --vp-button-brand-border: #e8a388;
-  --vp-button-brand-hover-text: #1a120e;
-  --vp-button-brand-hover-bg: #d97757;
-  --vp-button-brand-hover-border: #d97757;
+  --vp-home-hero-name-background: linear-gradient(
+    125deg,
+    #f1f5f9 0%,
+    #b9c4d0 38%,
+    #f29e74 74%,
+    #e27d5b 100%
+  );
+  --vp-home-hero-image-background-image:
+    radial-gradient(
+      circle at 38% 60%,
+      rgba(226, 125, 91, 0.42) 0%,
+      transparent 54%
+    ),
+    radial-gradient(
+      circle at 66% 32%,
+      rgba(140, 153, 168, 0.26) 0%,
+      transparent 52%
+    );
+  --vp-home-hero-image-filter: blur(62px);
 
-  --vp-code-block-bg: #1a1411;
+  --vp-button-brand-text: #0b0e13;
+  --vp-button-brand-bg: linear-gradient(180deg, #f29e74 0%, #e27d5b 100%);
+  --vp-button-brand-border: #f29e74;
+  --vp-button-brand-hover-text: #0b0e13;
+  --vp-button-brand-hover-bg: #f6b28f;
+  --vp-button-brand-hover-border: #f6b28f;
+
+  --vp-button-alt-bg: #141a24;
+  --vp-button-alt-border: #2a3446;
+  --vp-button-alt-text: #e6ecf3;
+  --vp-button-alt-hover-bg: #1c2433;
+  --vp-button-alt-hover-border: #4b586e;
+  --vp-button-alt-hover-text: #ffffff;
+
+  --vp-code-block-bg: #10151e;
+  --vp-code-line-highlight-color: rgba(242, 158, 116, 0.12);
+  --vp-c-text-code: var(--scriber-copper-bright);
 }
 
-/* Inline code — warm tint against cream background */
-:root {
-  --vp-c-text-code: var(--scriber-coral-ink);
-}
-.dark {
-  --vp-c-text-code: var(--scriber-coral-soft);
+/* Frosted machined-steel navbar */
+.VPNavBar {
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
 }
 
-/* Left-bar accent on code blocks — a signature mark */
+.VPNavBar:not(.home.top) .content-body {
+  background: color-mix(in srgb, var(--vp-c-bg) 82%, transparent);
+}
+
+.VPNavBarTitle .logo {
+  height: 28px;
+}
+
+/* Subtle drafting-grid backdrop on the home hero */
+.VPHome {
+  background-image:
+    radial-gradient(
+      ellipse 72% 45% at 50% 0%,
+      color-mix(in srgb, var(--scriber-copper) 11%, transparent) 0%,
+      transparent 72%
+    ),
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--scriber-steel-400) 7%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--scriber-steel-400) 7%, transparent) 1px,
+      transparent 1px
+    );
+  background-size:
+    100% 620px,
+    36px 36px,
+    36px 36px;
+  background-position:
+    top center,
+    top center,
+    top center;
+  background-repeat: no-repeat, repeat-x, repeat-x;
+}
+
+/* Hero typography & logo scale */
+.VPHero .name {
+  letter-spacing: -0.03em;
+  font-weight: 800;
+}
+
+.VPHero .text {
+  letter-spacing: -0.025em;
+  font-weight: 700;
+}
+
+.VPHero .tagline {
+  color: var(--vp-c-text-2);
+  line-height: 1.65;
+  max-width: 580px;
+}
+
+.VPHero .image-src {
+  max-width: 290px;
+  max-height: 290px;
+  filter: drop-shadow(0 18px 36px rgba(11, 14, 19, 0.35));
+}
+
+.VPButton.brand {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.25) inset,
+    0 8px 22px rgba(226, 125, 91, 0.25);
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    background-color 0.18s ease;
+}
+
+.VPButton.brand:hover {
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.32) inset,
+    0 12px 26px rgba(226, 125, 91, 0.36);
+}
+
+/* Precision instrument metrics strip on home page */
+.scriber-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.85rem;
+  margin: 1.25rem 0 2.75rem;
+}
+
+.scriber-metric {
+  position: relative;
+  padding: 1rem 1.15rem;
+  border-radius: 12px;
+  border: 1px solid var(--vp-c-border);
+  background: linear-gradient(
+    180deg,
+    var(--vp-c-bg-elv) 0%,
+    var(--vp-c-bg-soft) 100%
+  );
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+}
+
+.scriber-metric::after {
+  content: '';
+  position: absolute;
+  inset: 0 16px auto 16px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--scriber-copper),
+    transparent
+  );
+  opacity: 0.7;
+}
+
+.scriber-metric-value {
+  font-family: var(--vp-font-family-mono);
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--vp-c-brand-1);
+  line-height: 1.2;
+}
+
+.scriber-metric-label {
+  margin-top: 0.25rem;
+  font-size: 0.8rem;
+  color: var(--vp-c-text-2);
+  letter-spacing: 0.01em;
+}
+
+/* Feature cards — machined steel plates with etched copper hover */
+.VPFeature {
+  position: relative;
+  border-radius: 14px;
+  border: 1px solid var(--vp-c-border);
+  background: linear-gradient(
+    180deg,
+    var(--vp-c-bg-elv) 0%,
+    var(--vp-c-bg-soft) 100%
+  );
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.05) inset;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.VPFeature:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--scriber-copper) 58%, transparent);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.07) inset,
+    0 16px 32px rgba(11, 14, 19, 0.12);
+}
+
+.dark .VPFeature:hover {
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.06) inset,
+    0 18px 36px rgba(0, 0, 0, 0.52),
+    0 0 0 1px rgba(242, 158, 116, 0.14);
+}
+
+.VPFeature .title {
+  letter-spacing: -0.01em;
+}
+
+/* Code blocks — steel frame with copper etched edge */
 .vp-doc div[class*='language-'] {
   position: relative;
-  border-radius: 10px;
+  border-radius: 11px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--vp-c-brand-2) 16%, transparent);
+  border: 1px solid var(--vp-c-border);
 }
 
 .vp-doc div[class*='language-']::before {
@@ -116,75 +337,52 @@
   width: 3px;
   background: linear-gradient(
     180deg,
-    var(--scriber-coral) 0%,
-    var(--scriber-coral-ink) 100%
+    var(--scriber-copper-bright) 0%,
+    var(--scriber-copper-deep) 100%
   );
   z-index: 2;
   pointer-events: none;
 }
 
-/* Code group tabs */
 .vp-code-group .tabs {
-  border-radius: 10px 10px 0 0;
-  border: 1px solid color-mix(in srgb, var(--vp-c-brand-2) 16%, transparent);
-  background: color-mix(in srgb, var(--vp-c-brand-2) 5%, var(--vp-c-bg-soft));
+  border-radius: 11px 11px 0 0;
+  border: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-soft);
 }
 
 .vp-code-group .tabs input:checked + label {
   color: #ffffff;
-  background: var(--scriber-coral-deep);
+  background: var(--scriber-copper-deep);
 }
 
 .dark .vp-code-group .tabs input:checked + label {
-  color: #1a120e;
-  background: var(--scriber-coral);
+  color: #0b0e13;
+  background: var(--scriber-copper-bright);
 }
 
-/* Feature cards */
-.VPFeature {
-  border-radius: 14px;
-  border-color: color-mix(in srgb, var(--vp-c-brand-2) 18%, transparent);
-  background: color-mix(in srgb, var(--scriber-coral) 3%, var(--vp-c-bg-soft));
-  transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease,
-    border-color 0.2s ease;
-}
-
-.VPFeature:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--vp-c-brand-2) 45%, transparent);
-  box-shadow: 0 14px 28px rgba(30, 26, 23, 0.08);
-}
-
-.dark .VPFeature:hover {
-  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.5);
-}
-
-.VPFeature .icon {
-  background: color-mix(in srgb, var(--scriber-coral) 14%, transparent);
-  border-radius: 10px;
-}
-
-/* Nav / sidebar — slightly warmer text on hover */
+/* Nav / sidebar active states */
 .VPSidebarItem.is-active > .item .link .text,
 .VPNavBarMenuLink.active,
 .VPNavBarMenuLink:hover {
   color: var(--vp-c-brand-1);
 }
 
-/* Links — dotted underline on hover, Anthropic-ish */
+.VPSidebarItem.is-active > .item .indicator {
+  background-color: var(--scriber-copper);
+}
+
+/* Links */
 .vp-doc a {
   text-decoration-color: color-mix(
     in srgb,
-    var(--vp-c-brand-2) 55%,
+    var(--scriber-copper) 52%,
     transparent
   );
-  text-underline-offset: 2px;
+  text-underline-offset: 3px;
 }
 
 .vp-doc a:hover {
-  text-decoration-color: var(--vp-c-brand-2);
+  text-decoration-color: var(--scriber-copper);
 }
 
 /* Tables */
@@ -196,68 +394,114 @@
 }
 
 .vp-doc table th {
-  background: color-mix(in srgb, var(--scriber-coral) 10%, var(--vp-c-bg-soft));
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
   font-weight: 600;
   letter-spacing: 0.02em;
+  border-bottom: 2px solid
+    color-mix(in srgb, var(--scriber-copper) 45%, var(--vp-c-border));
 }
 
 .vp-doc table tr:nth-child(2n) {
-  background: color-mix(in srgb, var(--scriber-coral) 4%, transparent);
+  background: color-mix(in srgb, var(--scriber-steel-400) 6%, transparent);
 }
 
-/* Custom blocks — retint info/tip/warning to warm palette */
+/* Custom callout blocks */
 .vp-doc .custom-block.tip {
-  border-color: var(--scriber-coral);
-  background: color-mix(in srgb, var(--scriber-coral) 8%, transparent);
+  border-color: var(--scriber-copper);
+  background: color-mix(in srgb, var(--scriber-copper) 8%, var(--vp-c-bg-soft));
 }
 
 .vp-doc .custom-block.tip .custom-block-title {
-  color: var(--scriber-coral-ink);
-}
-
-.dark .vp-doc .custom-block.tip .custom-block-title {
-  color: var(--scriber-coral-soft);
-}
-
-/* Hero polish — subtle warm glow behind the name */
-.VPHero .name {
-  letter-spacing: -0.02em;
-}
-
-.VPHero .tagline {
-  color: var(--scriber-stone);
-}
-
-.dark .VPHero .tagline {
-  color: #c9bfb0;
+  color: var(--vp-c-brand-1);
 }
 
 /* Footer */
 .VPFooter {
-  border-top-color: color-mix(in srgb, var(--vp-c-brand-2) 22%, transparent);
+  border-top-color: var(--vp-c-divider);
 }
 
-/* Utility: ASCII-like terminal blocks */
+/* Precision terminal showcase window */
+.terminal-window {
+  margin: 1.25rem 0 2rem;
+  border-radius: 13px;
+  overflow: hidden;
+  border: 1px solid #273142;
+  background: #0d1118;
+  box-shadow:
+    0 20px 44px rgba(0, 0, 0, 0.34),
+    0 0 0 1px rgba(242, 158, 116, 0.1);
+}
+
+.terminal-chrome {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.65rem 1rem;
+  background: linear-gradient(180deg, #171e2b 0%, #121822 100%);
+  border-bottom: 1px solid #232c3c;
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.78rem;
+  color: #8c99a8;
+}
+
+.terminal-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  display: inline-block;
+  background: #364154;
+}
+
+.terminal-dot.copper {
+  background: var(--scriber-copper);
+}
+
+.terminal-title {
+  margin-left: 0.5rem;
+  letter-spacing: 0.03em;
+}
+
 .terminal {
   display: block;
-  padding: 1rem 1.2rem;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--vp-c-brand-2) 30%, transparent);
-  background: var(--scriber-char);
-  color: #f0eee6;
+  padding: 1.15rem 1.35rem;
+  background: transparent;
+  color: #e6ecf3;
   font-family: var(--vp-font-family-mono);
-  font-size: 0.9em;
-  line-height: 1.55;
+  font-size: 0.87rem;
+  line-height: 1.62;
   overflow-x: auto;
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.02),
-    0 10px 24px rgba(20, 17, 16, 0.18);
+  border: none;
+  border-radius: 0;
 }
 
 .terminal .prompt {
-  color: var(--scriber-coral);
+  color: var(--scriber-copper-bright);
+  user-select: none;
+  font-weight: 600;
 }
 
 .terminal .comment {
-  color: #8a8278;
+  color: #6d7b90;
+}
+
+.terminal .out {
+  color: #b9c4d0;
+}
+
+.terminal .accent {
+  color: #f29e74;
+  font-weight: 600;
+}
+
+.terminal .green {
+  color: #7ee2b8;
+}
+
+/* Standalone .terminal fallback on inner doc pages */
+.vp-doc > .terminal,
+.vp-doc p + .terminal {
+  border-radius: 12px;
+  border: 1px solid #273142;
+  background: #0d1118;
 }
