@@ -7,7 +7,7 @@ use crate::ui;
 use scriber::parser::parse_session;
 use scriber::providers::enabled_default;
 pub use scriber::stats::format_duration;
-use scriber::store::{SessionStore, decode_project_name, display_project_name, short_name};
+use scriber::store::{SessionStore, decode_project_name, display_project_name};
 use scriber::types::SessionInfo;
 
 pub fn run(
@@ -93,7 +93,7 @@ fn run_indexed(
             .unwrap_or("-")
             .to_string();
         let mut cells = vec![
-            ui::cell_project(&short_name(&s.project_name)),
+            ui::cell_project(&ui::display_project(&s.project_name)),
             ui::cell_dim(&sid),
             ui::cell_dim(&date),
             ui::cell_count(s.message_count as u64),
@@ -189,7 +189,7 @@ fn run_from_files(
             .date
             .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
             .unwrap_or_else(|| "-".to_string());
-        let proj = short_name(&s.project);
+        let proj = ui::display_project(&s.project);
         let model = s
             .model
             .as_deref()

@@ -19,6 +19,29 @@ pub struct SourceConfig {
     /// Optional default monthly budget in USD used by `scriber cost --budget`.
     #[serde(default)]
     pub monthly_budget_usd: Option<f64>,
+    /// Optional custom per-million-token model pricing overrides keyed by
+    /// exact model id or wildcard pattern (e.g. `"qwen-*"`, `"my-bedrock/*"`).
+    #[serde(default)]
+    pub pricing_overrides: BTreeMap<String, crate::types::ModelPricing>,
+    /// Optional budget alert configuration for `scriber watch`.
+    #[serde(default)]
+    pub watch_alerts: Option<WatchAlertConfig>,
+}
+
+/// Optional budget threshold alerting settings for `scriber watch`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WatchAlertConfig {
+    /// Monthly budget percentage thresholds that fire once per calendar month
+    /// (default: `[75.0, 90.0, 100.0]`).
+    #[serde(default)]
+    pub thresholds_pct: Vec<f64>,
+    /// Shell command executed when a threshold is crossed (`SCRIBER_ALERT_*` env vars set).
+    #[serde(default)]
+    pub command: Option<String>,
+    /// Send a best-effort desktop notification (macOS / Linux) on threshold crossing.
+    #[serde(default)]
+    pub notify: bool,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -61,6 +84,35 @@ impl SourceConfig {
             }
             paths.session_dirs.sort();
             paths.session_dirs.dedup();
+        }
+        if let Some(budget) = self.monthly_budget_usd
+            && (!budget.is_finite() || budget <= 0.0)
+        {
+            bail!("monthly_budget_usd must be a positive finite number");
+        }
+        for (pattern, pricing) in &self.pricing_overrides {
+            if pattern.trim().is_empty() {
+                bail!("pricing_overrides pattern must not be empty");
+            }
+            for (field, val) in [
+                ("input_per_mtok", pricing.input_per_mtok),
+                ("output_per_mtok", pricing.output_per_mtok),
+                ("cache_write_per_mtok", pricing.cache_write_per_mtok),
+                ("cache_read_per_mtok", pricing.cache_read_per_mtok),
+            ] {
+                if !val.is_finite() || val < 0.0 {
+                    bail!(
+                        "pricing_overrides[{pattern:?}].{field} must be a non-negative finite number"
+                    );
+                }
+            }
+        }
+        if let Some(alerts) = &self.watch_alerts {
+            for &pct in &alerts.thresholds_pct {
+                if !pct.is_finite() || pct <= 0.0 {
+                    bail!("watch_alerts.thresholds_pct values must be positive finite numbers");
+                }
+            }
         }
         Ok(())
     }
@@ -116,6 +168,7 @@ pub fn configure_cli(path: Option<&Path>, directories: &[String]) -> Result<()> 
     for directory in directories {
         config.add_directory(directory)?;
     }
+    crate::types::set_pricing_overrides(&config.pricing_overrides);
     CLI_CONFIG
         .set(config)
         .map_err(|_| anyhow::anyhow!("CLI sources already configured"))

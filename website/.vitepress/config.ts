@@ -121,6 +121,7 @@ export default defineConfig({
         {
           text: 'System',
           items: [
+            { text: 'mcp', link: '/commands/mcp' },
             { text: 'watch', link: '/commands/watch' },
             { text: 'skills', link: '/commands/skills' },
             { text: 'completions', link: '/commands/completions' },

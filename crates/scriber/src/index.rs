@@ -35,7 +35,7 @@ fn looks_like_session_id_prefix(selector: &str) -> bool {
 }
 
 const STALE_SECS: u64 = 300;
-const SCHEMA_VERSION: i64 = 9;
+const SCHEMA_VERSION: i64 = 10;
 
 /// Pricing-table revision. Bump this in any change that alters
 /// `ModelPricing::for_model`; on the next open, every `cost_source = 'computed'`
@@ -667,6 +667,14 @@ pub struct SearchFtsOptions<'a> {
     pub limit: usize,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct MergeReport {
+    pub inserted: usize,
+    pub updated: usize,
+    pub skipped: usize,
+    pub messages_merged: usize,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SummaryData {
     pub total_sessions: i64,
@@ -685,6 +693,7 @@ pub struct SummaryData {
     // Extended metric summary
     pub thinking_block_count: i64,
     pub avg_turn_duration_ms: Option<f64>,
+    pub median_turn_duration_ms: Option<f64>,
     pub pr_count: i64,
     pub files_modified_count: i64,
     pub model_distribution: Vec<(String, i64, f64)>, // (model_family, sessions, cost)
@@ -948,6 +957,8 @@ impl IndexStore {
                 .and_then(|s| s.parse::<i64>().ok())
                 .unwrap_or(0)
                 >= PRICING_REVISION
+            && self.meta_get("pricing_overrides_fp").unwrap_or_default()
+                == crate::types::active_pricing_overrides_fingerprint()
             && self.meta_get("codex_identity_revision").as_deref() == Some("1")
             && !self.codex_fork_model_revision_is_stale()
             && self
@@ -1115,7 +1126,13 @@ impl IndexStore {
                     ON sessions(superseded_by, provider, first_timestamp DESC);
                 CREATE INDEX IF NOT EXISTS idx_sessions_activity_ts
                     ON sessions(COALESCE(last_timestamp, first_timestamp));
+                CREATE INDEX IF NOT EXISTS idx_sessions_active_activity
+                    ON sessions(superseded_by, COALESCE(last_timestamp, first_timestamp));
                 CREATE INDEX IF NOT EXISTS idx_token_usage_cost_source ON token_usage(cost_source);
+                CREATE INDEX IF NOT EXISTS idx_token_usage_model_session
+                    ON token_usage(model, session_id);
+                CREATE INDEX IF NOT EXISTS idx_turn_durations_duration
+                    ON turn_durations(duration_ms, session_rowid);
                 "#,
             )?;
             false
@@ -1177,13 +1194,29 @@ impl IndexStore {
         let pricing_ok = get("pricing_revision")
             .and_then(|s| s.parse::<i64>().ok())
             .unwrap_or(0)
-            >= PRICING_REVISION;
+            >= PRICING_REVISION
+            && get("pricing_overrides_fp").unwrap_or_default()
+                == crate::types::active_pricing_overrides_fingerprint();
         let norm_ok = get("project_normalization_revision")
             .and_then(|s| s.parse::<i64>().ok())
             .unwrap_or(0)
             >= PROJECT_NORMALIZATION_REVISION;
         let path_ok = get("claudex_path_migration").as_deref() == Some("1");
         !(schema_ok && pricing_ok && norm_ok && path_ok)
+    }
+
+    /// Read a key from the index `meta` table.
+    pub fn meta_get_value(&self, key: &str) -> Option<String> {
+        self.meta_get(key)
+    }
+
+    /// Persist a key/value pair into the index `meta` table.
+    pub fn meta_set_value(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            params![key, value],
+        )?;
+        Ok(())
     }
 
     /// Returns true if any enabled provider is due for an incremental sync.
@@ -1354,6 +1387,18 @@ impl IndexStore {
                      ON token_usage(cost_source);",
             )?;
             migrated_fts = self.migrate_messages_fts_v9()?;
+        }
+        // v9 → v10: targeted covering indexes for fast summary, model, and
+        // median turn-duration queries.
+        if from_ver < 10 {
+            self.conn.execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_active_activity
+                     ON sessions(superseded_by, COALESCE(last_timestamp, first_timestamp));
+                 CREATE INDEX IF NOT EXISTS idx_token_usage_model_session
+                     ON token_usage(model, session_id);
+                 CREATE INDEX IF NOT EXISTS idx_turn_durations_duration
+                     ON turn_durations(duration_ms, session_rowid);",
+            )?;
         }
         Ok(migrated_fts)
     }
@@ -1777,13 +1822,19 @@ impl IndexStore {
             .meta_get("pricing_revision")
             .and_then(|s| s.parse().ok())
             .unwrap_or(0);
-        if stored >= PRICING_REVISION {
+        let active_fp = crate::types::active_pricing_overrides_fingerprint();
+        let stored_fp = self.meta_get("pricing_overrides_fp").unwrap_or_default();
+        if stored >= PRICING_REVISION && stored_fp == active_fp {
             return Ok(());
         }
         self.reprice_computed_costs()?;
         self.conn.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES ('pricing_revision', ?)",
             params![PRICING_REVISION.to_string()],
+        )?;
+        self.conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('pricing_overrides_fp', ?)",
+            params![active_fp],
         )?;
         Ok(())
     }
@@ -2885,6 +2936,59 @@ impl IndexStore {
             .map_err(Into::into)
     }
 
+    /// Return all aggregated tool counts without a SQL LIMIT (used for exact
+    /// cross-harness `--canonical` grouping before applying the caller's limit).
+    pub fn query_all_tools_aggregate(
+        &self,
+        project_filter: Option<&str>,
+        filter: &ResolvedFilter,
+    ) -> Result<Vec<ToolRow>> {
+        let fp = opt_like(project_filter);
+        let (pred, pred_params) = filter.sql_predicates("s");
+        let sql = format!(
+            r#"SELECT tc.tool_name, SUM(tc.count) AS total
+               FROM tool_calls tc
+               JOIN sessions s ON s.id = tc.session_id
+               WHERE (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ?){pred}
+               GROUP BY tc.tool_name
+               ORDER BY total DESC"#
+        );
+        let mut binds: Vec<SqlValue> = vec![fp.clone(), fp.clone(), fp];
+        binds.extend(pred_params);
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(binds), |row| {
+            Ok(ToolRow {
+                tool_name: row.get(0)?,
+                count: row.get(1)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Return all aggregated stop-reason counts without a SQL LIMIT (used for
+    /// exact cross-harness `--canonical` grouping before taking top rows).
+    pub fn query_stop_reasons_aggregate(
+        &self,
+        filter: &ResolvedFilter,
+    ) -> Result<Vec<(String, i64)>> {
+        let (pred, pred_params) = filter.sql_predicates("s");
+        let sql = format!(
+            r#"SELECT sr.stop_reason, SUM(sr.count) AS total
+               FROM stop_reasons sr
+               JOIN sessions s ON s.id = sr.session_rowid
+               WHERE 1 = 1 {pred}
+               GROUP BY sr.stop_reason
+               ORDER BY total DESC"#
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(pred_params), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
     pub fn query_tools_per_session(
         &self,
         project_filter: Option<&str>,
@@ -3578,8 +3682,42 @@ impl IndexStore {
     ) -> Result<Vec<ModelUsageRow>> {
         let fp = opt_like(project_filter);
         let (pred, pred_params) = filter.sql_predicates("s");
+        // Only push the partition-key `provider` predicate inside the Codex
+        // dedup CTE so ranking stays 100% identical to `LOGICAL_USAGE_CTE`
+        // while letting non-Codex filtered queries skip scanning Codex rows.
+        let (cte_prov_sql, cte_prov_binds): (String, Vec<SqlValue>) = if filter.providers.is_empty()
+        {
+            (String::new(), Vec::new())
+        } else {
+            let placeholders = vec!["?"; filter.providers.len()].join(", ");
+            (
+                format!(" AND s.provider IN ({placeholders})"),
+                filter
+                    .providers
+                    .iter()
+                    .map(|p| SqlValue::Text(p.clone()))
+                    .collect(),
+            )
+        };
         let sql = format!(
-            r#"{LOGICAL_USAGE_CTE}
+            r#"WITH ranked_usage_sessions AS (
+                   SELECT s.*,
+                          CASE WHEN s.provider = 'codex' THEN
+                              ROW_NUMBER() OVER (
+                                  PARTITION BY s.provider, s.project_name,
+                                               COALESCE(s.source_key, s.session_id, s.file_path)
+                                  ORDER BY COALESCE((
+                                               SELECT SUM(tu.input_tokens + tu.output_tokens
+                                                          + tu.cache_creation_tokens + tu.cache_read_tokens)
+                                               FROM token_usage tu WHERE tu.session_id = s.id
+                                           ), 0) DESC,
+                                           COALESCE(s.last_timestamp, s.first_timestamp, 0) DESC,
+                                           s.id DESC
+                              )
+                          ELSE 1 END AS usage_rank
+                   FROM sessions s
+                   WHERE s.superseded_by IS NULL{cte_prov_sql}
+               )
                SELECT t.model,
                       s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path),
                       COALESCE(t.input_tokens, 0),
@@ -3596,7 +3734,8 @@ impl IndexStore {
                WHERE s.usage_rank = 1
                  AND (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ?){pred}"#
         );
-        let mut binds: Vec<SqlValue> = vec![fp.clone(), fp.clone(), fp];
+        let mut binds: Vec<SqlValue> = cte_prov_binds;
+        binds.extend([fp.clone(), fp.clone(), fp]);
         binds.extend(pred_params);
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(binds), |row| {
@@ -4027,8 +4166,31 @@ impl IndexStore {
         let week_start_ms = local_day_start_ms(week_start);
         let (pred, pred_params) = filter.sql_predicates("s");
 
-        let (total_sessions, total_cost, total_in, total_out, total_cc, total_cr): (
-            i64,
+        // Pass 1: single scan over `sessions` for total, today, and this-week counts.
+        let mut sess_binds = vec![
+            SqlValue::Integer(today_start_ms),
+            SqlValue::Integer(week_start_ms),
+        ];
+        sess_binds.extend(pred_params.clone());
+        let (total_sessions, sessions_today, sessions_this_week): (i64, i64, i64) =
+            self.conn.query_row(
+                &format!(
+                    r#"SELECT
+                           COUNT(DISTINCT s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path)),
+                           COUNT(DISTINCT CASE WHEN COALESCE(s.last_timestamp, s.first_timestamp) >= ? THEN s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path) END),
+                           COUNT(DISTINCT CASE WHEN COALESCE(s.last_timestamp, s.first_timestamp) >= ? THEN s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path) END)
+                       FROM sessions s
+                       WHERE 1 = 1 {pred}"#
+                ),
+                params_from_iter(sess_binds),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )?;
+
+        // Pass 2: single scan over `token_usage` for all-time & this-week cost + tokens.
+        let mut usage_binds = vec![SqlValue::Integer(week_start_ms)];
+        usage_binds.extend(pred_params.clone());
+        let (total_cost, week_cost, total_in, total_out, total_cc, total_cr): (
+            f64,
             f64,
             i64,
             i64,
@@ -4036,17 +4198,17 @@ impl IndexStore {
             i64,
         ) = self.conn.query_row(
             &format!(
-                r#"SELECT COUNT(DISTINCT s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path)),
-                      COALESCE(SUM(t.cost_usd), 0),
+                r#"SELECT COALESCE(SUM(t.cost_usd), 0),
+                      COALESCE(SUM(CASE WHEN COALESCE(s.last_timestamp, s.first_timestamp) >= ? THEN t.cost_usd ELSE 0 END), 0),
                       COALESCE(SUM(t.input_tokens), 0),
                       COALESCE(SUM(t.output_tokens), 0),
                       COALESCE(SUM(t.cache_creation_tokens), 0),
                       COALESCE(SUM(t.cache_read_tokens), 0)
-               FROM sessions s
-               LEFT JOIN token_usage t ON t.session_id = s.id
+               FROM token_usage t
+               JOIN sessions s ON s.id = t.session_id
                WHERE 1 = 1 {pred}"#
             ),
-            params_from_iter(pred_params.clone()),
+            params_from_iter(usage_binds),
             |row| {
                 Ok((
                     row.get(0)?,
@@ -4057,34 +4219,6 @@ impl IndexStore {
                     row.get(5)?,
                 ))
             },
-        )?;
-
-        let mut today_binds = vec![SqlValue::Integer(today_start_ms)];
-        today_binds.extend(pred_params.clone());
-        let sessions_today: i64 = self.conn.query_row(
-            &format!("SELECT COUNT(DISTINCT s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path)) FROM sessions s WHERE COALESCE(s.last_timestamp, s.first_timestamp) >= ?{pred}"),
-            params_from_iter(today_binds),
-            |row| row.get(0),
-        )?;
-
-        let mut week_binds = vec![SqlValue::Integer(week_start_ms)];
-        week_binds.extend(pred_params.clone());
-        let sessions_this_week: i64 = self.conn.query_row(
-            &format!("SELECT COUNT(DISTINCT s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path)) FROM sessions s WHERE COALESCE(s.last_timestamp, s.first_timestamp) >= ?{pred}"),
-            params_from_iter(week_binds),
-            |row| row.get(0),
-        )?;
-
-        let mut week_cost_binds = vec![SqlValue::Integer(week_start_ms)];
-        week_cost_binds.extend(pred_params.clone());
-        let week_cost: f64 = self.conn.query_row(
-            &format!(
-                r#"SELECT COALESCE(SUM(t.cost_usd), 0)
-               FROM sessions s JOIN token_usage t ON t.session_id = s.id
-               WHERE COALESCE(s.last_timestamp, s.first_timestamp) >= ?{pred}"#
-            ),
-            params_from_iter(week_cost_binds),
-            |row| row.get(0),
         )?;
 
         let mut top_stmt = self.conn.prepare(
@@ -4164,16 +4298,42 @@ impl IndexStore {
             )
             .unwrap_or(0);
 
-        let avg_turn_duration_ms: Option<f64> = self
+        let (turn_count, avg_turn_duration_ms): (i64, Option<f64>) = self
             .conn
             .query_row(
                 &format!(
-                    "SELECT AVG(CAST(td.duration_ms AS REAL)) FROM turn_durations td JOIN sessions s ON s.id = td.session_rowid WHERE 1 = 1 {pred}"
+                    "SELECT COUNT(*), AVG(CAST(td.duration_ms AS REAL)) FROM turn_durations td JOIN sessions s ON s.id = td.session_rowid WHERE 1 = 1 {pred}"
                 ),
                 params_from_iter(pred_params.clone()),
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .ok();
+            .unwrap_or((0, None));
+
+        let median_turn_duration_ms: Option<f64> = if turn_count > 0 {
+            let offset = (turn_count - 1) / 2;
+            let take = if turn_count % 2 == 0 { 2 } else { 1 };
+            let mut med_binds = pred_params.clone();
+            med_binds.push(SqlValue::Integer(take));
+            med_binds.push(SqlValue::Integer(offset));
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT CAST(td.duration_ms AS REAL)
+                 FROM turn_durations td
+                 JOIN sessions s ON s.id = td.session_rowid
+                 WHERE 1 = 1 {pred}
+                 ORDER BY td.duration_ms ASC
+                 LIMIT ? OFFSET ?"
+            ))?;
+            let vals: Vec<f64> = stmt
+                .query_map(params_from_iter(med_binds), |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if vals.is_empty() {
+                None
+            } else {
+                Some(vals.iter().sum::<f64>() / vals.len() as f64)
+            }
+        } else {
+            None
+        };
 
         let pr_count: i64 = self
             .conn
@@ -4250,6 +4410,7 @@ impl IndexStore {
             most_recent,
             thinking_block_count,
             avg_turn_duration_ms,
+            median_turn_duration_ms,
             pr_count,
             files_modified_count,
             model_distribution,
@@ -4484,6 +4645,1095 @@ impl IndexStore {
             hot_files: self.query_file_mods(None, None, filter, limit)?,
             slow_projects: self.query_turn_stats(None, filter, limit)?,
         })
+    }
+
+    /// Stream sessions lazily in bounded keyset-paginated batches (`O(batch_size)`
+    /// memory) instead of materializing every matching session into a `Vec`.
+    pub fn query_sessions_iter<'a>(
+        &'a self,
+        project_filter: Option<&str>,
+        file_filter: Option<&str>,
+        filter: &ResolvedFilter,
+        limit: Option<usize>,
+    ) -> SessionIter<'a> {
+        let (pred, pred_params) = filter.sql_predicates("s");
+        SessionIter {
+            store: self,
+            project_filter: project_filter.map(ToOwned::to_owned),
+            file_filter: file_filter.map(ToOwned::to_owned),
+            pred,
+            pred_params,
+            batch_size: 256,
+            cursor: None,
+            remaining: limit,
+            buffer: std::collections::VecDeque::new(),
+            done: false,
+        }
+    }
+
+    /// Stream full-text search hits lazily in bounded pages (`O(batch_size)`
+    /// memory). Ideal for library callers scanning large result sets.
+    pub fn search_fts_iter<'a>(
+        &'a self,
+        query: &str,
+        project_filter: Option<&str>,
+        filter: &ResolvedFilter,
+        role_filter: Option<&str>,
+        context: usize,
+        limit: Option<usize>,
+    ) -> SearchIter<'a> {
+        let fts_query = fts_escape(query);
+        let (pred, pred_params) = filter.sql_predicates("s");
+        SearchIter {
+            store: self,
+            raw_query: query.to_string(),
+            fts_query,
+            project_filter: project_filter.map(ToOwned::to_owned),
+            role_filter: role_filter.map(ToOwned::to_owned),
+            pred,
+            pred_params,
+            context,
+            batch_size: 100,
+            offset: 0,
+            remaining: limit,
+            buffer: std::collections::VecDeque::new(),
+            done: false,
+        }
+    }
+
+    /// Merge sessions, derived analytics, compressed messages, and FTS5 postings
+    /// from another scriber/claudex SQLite index (opened strictly read-only).
+    ///
+    /// Deduplicates by `(provider, session_id)` (falling back to `(provider, file_path)`
+    /// when `session_id` is absent). Existing sessions are updated only when the
+    /// source copy is strictly more complete (higher token total, more messages,
+    /// or newer timestamp). Supports both Schema v9+ (`messages.content_zstd`)
+    /// and legacy v5–v8 (`messages_fts` plaintext) source databases.
+    pub fn merge_from(&mut self, source_db: &Path) -> Result<MergeReport> {
+        if !source_db.is_file() {
+            anyhow::bail!("merge source database not found: {}", source_db.display());
+        }
+        if let (Some(dst_path), Ok(src_canon)) = (
+            self.conn.path().and_then(|p| std::fs::canonicalize(p).ok()),
+            std::fs::canonicalize(source_db),
+        ) && dst_path == src_canon
+        {
+            anyhow::bail!("cannot merge an index database into itself");
+        }
+
+        let src = Connection::open_with_flags(
+            source_db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        let src_has_sessions: bool = src
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+        if !src_has_sessions {
+            anyhow::bail!(
+                "source database {} does not contain a scriber/claudex sessions table",
+                source_db.display()
+            );
+        }
+
+        let src_sess_cols = table_columns(&src, "sessions")?;
+        let src_tu_cols = table_columns(&src, "token_usage")?;
+        let src_fts_sql: Option<String> = src
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+        let src_has_legacy_fts = src_fts_sql
+            .as_deref()
+            .is_some_and(|sql| sql.contains("session_id"));
+        let src_has_messages = !src_has_legacy_fts && table_exists(&src, "messages");
+        let col_or_null = |name: &str| {
+            if src_sess_cols.contains(name) {
+                name.to_string()
+            } else {
+                "NULL".to_string()
+            }
+        };
+        let provider_expr = if src_sess_cols.contains("provider") {
+            "provider"
+        } else {
+            "'claude'"
+        };
+        let superseded_where = if src_sess_cols.contains("superseded_by") {
+            "WHERE superseded_by IS NULL"
+        } else {
+            ""
+        };
+        let src_tag = source_db
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("merged");
+        let now = now_unix_secs() as i64;
+
+        let src_select = format!(
+            "SELECT id, project_name, file_path, file_size, file_mtime,
+                    session_id, {}, first_timestamp, last_timestamp,
+                    duration_ms, message_count, model, indexed_at,
+                    {provider_expr}, {}, {}, {}, {}, {}, {}
+             FROM sessions {superseded_where}
+             ORDER BY id ASC",
+            col_or_null("parent_session_id"),
+            col_or_null("archived_at"),
+            col_or_null("last_seen"),
+            col_or_null("extras"),
+            col_or_null("source_key"),
+            col_or_null("raw_cwd"),
+            col_or_null("worktree_name"),
+        );
+        let src_has_remote = src_sess_cols.contains("repo_remote");
+        let src_remotes: HashMap<i64, Option<String>> = if src_has_remote {
+            let mut st = src.prepare("SELECT id, repo_remote FROM sessions")?;
+            let mapped = st.query_map([], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
+            mapped.collect::<rusqlite::Result<HashMap<_, _>>>()?
+        } else {
+            HashMap::new()
+        };
+
+        let src_has_token_usage = table_exists(&src, "token_usage");
+        let src_token_totals: HashMap<i64, i64> = if src_has_token_usage {
+            let mut st = src.prepare(
+                "SELECT session_id, COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0)
+                 FROM token_usage GROUP BY session_id",
+            )?;
+            let mapped = st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+            mapped.collect::<rusqlite::Result<HashMap<_, _>>>()?
+        } else {
+            HashMap::new()
+        };
+
+        #[allow(clippy::type_complexity)]
+        struct SrcSession {
+            id: i64,
+            project_name: String,
+            file_path: String,
+            file_size: i64,
+            file_mtime: i64,
+            session_id: Option<String>,
+            parent_session_id: Option<String>,
+            first_timestamp: Option<i64>,
+            last_timestamp: Option<i64>,
+            duration_ms: i64,
+            message_count: i64,
+            model: Option<String>,
+            indexed_at: i64,
+            provider: String,
+            archived_at: Option<i64>,
+            last_seen: Option<i64>,
+            extras: Option<String>,
+            source_key: Option<String>,
+            raw_cwd: Option<String>,
+            worktree_name: Option<String>,
+            repo_remote: Option<String>,
+        }
+
+        let src_sessions: Vec<SrcSession> = {
+            let mut st = src.prepare(&src_select)?;
+            let mapped = st.query_map([], |r| {
+                let id: i64 = r.get(0)?;
+                Ok(SrcSession {
+                    id,
+                    project_name: r.get(1)?,
+                    file_path: r.get(2)?,
+                    file_size: r.get(3)?,
+                    file_mtime: r.get(4)?,
+                    session_id: r.get(5)?,
+                    parent_session_id: r.get(6)?,
+                    first_timestamp: r.get(7)?,
+                    last_timestamp: r.get(8)?,
+                    duration_ms: r.get(9)?,
+                    message_count: r.get(10)?,
+                    model: r.get(11)?,
+                    indexed_at: r.get(12)?,
+                    provider: r.get(13)?,
+                    archived_at: r.get(14)?,
+                    last_seen: r.get(15)?,
+                    extras: r.get(16)?,
+                    source_key: r.get(17)?,
+                    raw_cwd: r.get(18)?,
+                    worktree_name: r.get(19)?,
+                    repo_remote: src_remotes.get(&id).cloned().flatten(),
+                })
+            })?;
+            mapped.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let mut existing: HashMap<(String, String), (i64, i64, i64, i64)> = HashMap::new();
+        // Load ALL file_paths (including superseded rows) so UNIQUE(file_path)
+        // collision detection never misses a superseded destination copy.
+        let mut used_paths: HashSet<String> = {
+            let mut st = self.conn.prepare("SELECT file_path FROM sessions")?;
+            let mapped = st.query_map([], |r| r.get::<_, String>(0))?;
+            mapped.collect::<rusqlite::Result<HashSet<_>>>()?
+        };
+        {
+            let mut st = self.conn.prepare(
+                "SELECT s.id, s.provider, s.session_id, s.parent_session_id, s.source_key,
+                        s.file_path, s.message_count,
+                        COALESCE(s.last_timestamp, s.first_timestamp, 0),
+                        COALESCE((SELECT SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens)
+                                  FROM token_usage tu WHERE tu.session_id = s.id), 0)
+                 FROM sessions s
+                 WHERE s.superseded_by IS NULL",
+            )?;
+            let rows = st.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, i64>(6)?,
+                    r.get::<_, i64>(7)?,
+                    r.get::<_, i64>(8)?,
+                ))
+            })?;
+            for row in rows {
+                let (id, prov, sid, parent_sid, source_key, fpath, msgs, ts, toks) = row?;
+                let key = merge_dedup_key(
+                    &prov,
+                    sid.as_deref(),
+                    parent_sid.as_deref(),
+                    source_key.as_deref(),
+                    &fpath,
+                );
+                existing
+                    .entry(key)
+                    .and_modify(|e| {
+                        if (toks, msgs, ts) > (e.3, e.1, e.2) {
+                            *e = (id, msgs, ts, toks);
+                        }
+                    })
+                    .or_insert((id, msgs, ts, toks));
+            }
+        }
+
+        let src_has_cost_source = src_tu_cols.contains("cost_source");
+        let tu_cost_source_expr = if src_has_cost_source {
+            "cost_source"
+        } else {
+            "'computed'"
+        };
+        let tu_fast_expr = if src_tu_cols.contains("fast_usage") {
+            "fast_usage"
+        } else {
+            "NULL"
+        };
+        let src_tu_sql = format!(
+            "SELECT model, assistant_message_count, input_tokens, output_tokens,
+                    cache_creation_tokens, cache_read_tokens, cost_usd,
+                    inference_geo, speed, service_tier, iterations,
+                    {tu_cost_source_expr}, {tu_fast_expr}
+             FROM token_usage WHERE session_id = ?"
+        );
+        let has_tool_calls = table_exists(&src, "tool_calls");
+        let has_turn_durations = table_exists(&src, "turn_durations");
+        let has_pr_links = table_exists(&src, "pr_links");
+        let has_file_mods = table_exists(&src, "file_modifications");
+        let has_thinking = table_exists(&src, "thinking_usage");
+        let has_stop_reasons = table_exists(&src, "stop_reasons");
+        let has_attachments = table_exists(&src, "attachments");
+        let has_perms = table_exists(&src, "permission_changes");
+
+        let known_roots: Vec<(String, Option<String>)> = {
+            let mut st = self.conn.prepare(
+                "SELECT project_name, repo_remote FROM sessions
+                 WHERE worktree_name IS NULL AND project_name != ''
+                 GROUP BY project_name
+                 ORDER BY COUNT(*) DESC, LENGTH(project_name) ASC, project_name ASC",
+            )?;
+            let mapped = st.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
+            mapped.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        let mut report = MergeReport::default();
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let project_overrides = crate::config::source_config()
+            .map(|c| c.projects)
+            .unwrap_or_default();
+        let mut resolver = ProjectResolver::new(&project_overrides);
+        for (root, remote) in &known_roots {
+            resolver.register_known_root(root, remote.as_deref());
+        }
+
+        let mut merged_dst_rowids: Vec<i64> = Vec::new();
+        let mut legacy_src_to_dst: HashMap<i64, i64> = HashMap::new();
+
+        for s in &src_sessions {
+            let dedup_key = merge_dedup_key(
+                &s.provider,
+                s.session_id.as_deref(),
+                s.parent_session_id.as_deref(),
+                s.source_key.as_deref(),
+                &s.file_path,
+            );
+            let src_tokens = *src_token_totals.get(&s.id).unwrap_or(&0);
+            let src_ts = s.last_timestamp.or(s.first_timestamp).unwrap_or(0);
+
+            let (dst_rowid, is_update) = if let Some(&(dst_id, dst_msgs, dst_ts, dst_tokens)) =
+                existing.get(&dedup_key)
+            {
+                // Lexicographic richness ordering prevents a partial/truncated
+                // copy with minor clock skew from wiping a complete session.
+                let richer = (src_tokens, s.message_count, src_ts) > (dst_tokens, dst_msgs, dst_ts);
+                if !richer {
+                    report.skipped += 1;
+                    continue;
+                }
+                delete_session_derived(&tx, dst_id)?;
+                tx.execute(
+                    "UPDATE sessions
+                     SET first_timestamp = CASE
+                             WHEN first_timestamp IS NULL THEN ?1
+                             WHEN ?1 IS NULL THEN first_timestamp
+                             ELSE MIN(first_timestamp, ?1)
+                         END,
+                         last_timestamp  = CASE
+                             WHEN last_timestamp IS NULL THEN ?2
+                             WHEN ?2 IS NULL THEN last_timestamp
+                             ELSE MAX(last_timestamp, ?2)
+                         END,
+                         duration_ms     = MAX(duration_ms, ?3),
+                         message_count   = ?4,
+                         model           = COALESCE(?5, model),
+                         extras          = COALESCE(?6, extras),
+                         raw_cwd         = COALESCE(?7, raw_cwd),
+                         worktree_name   = COALESCE(?8, worktree_name),
+                         repo_remote     = COALESCE(?9, repo_remote)
+                     WHERE id = ?10",
+                    params![
+                        s.first_timestamp,
+                        s.last_timestamp,
+                        s.duration_ms,
+                        s.message_count,
+                        s.model,
+                        s.extras,
+                        s.raw_cwd,
+                        s.worktree_name,
+                        s.repo_remote,
+                        dst_id,
+                    ],
+                )?;
+                existing.insert(dedup_key, (dst_id, s.message_count, src_ts, src_tokens));
+                (dst_id, true)
+            } else {
+                let mut fpath = s.file_path.clone();
+                let mut collision = false;
+                if used_paths.contains(&fpath) {
+                    collision = true;
+                    fpath = format!("merged::{src_tag}::{}::{}", s.id, s.file_path);
+                    let mut suffix = 1usize;
+                    while used_paths.contains(&fpath) {
+                        fpath = format!("merged::{src_tag}::{}::{suffix}::{}", s.id, s.file_path);
+                        suffix += 1;
+                    }
+                }
+                used_paths.insert(fpath.clone());
+
+                let on_disk = !collision && Path::new(&fpath).exists();
+                let archived_at = if on_disk {
+                    None
+                } else {
+                    Some(s.archived_at.unwrap_or(now))
+                };
+
+                let (project_name, worktree_name, repo_remote) =
+                    if s.repo_remote.is_some() || s.worktree_name.is_some() {
+                        (
+                            s.project_name.clone(),
+                            s.worktree_name.clone(),
+                            s.repo_remote.clone(),
+                        )
+                    } else {
+                        let raw = s.raw_cwd.as_deref().unwrap_or(&s.project_name);
+                        let norm = resolver.resolve(raw, s.repo_remote.as_deref());
+                        (norm.project_root, norm.worktree_name, norm.repo_remote)
+                    };
+
+                tx.execute(
+                    "INSERT INTO sessions (
+                        project_name, file_path, file_size, file_mtime,
+                        session_id, parent_session_id, first_timestamp, last_timestamp,
+                        duration_ms, message_count, model, indexed_at,
+                        provider, present_on_disk, archived_at, last_seen,
+                        extras, superseded_by, source_key, raw_cwd, worktree_name, repo_remote
+                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)",
+                    params![
+                        project_name,
+                        fpath,
+                        s.file_size,
+                        s.file_mtime,
+                        s.session_id,
+                        s.parent_session_id,
+                        s.first_timestamp,
+                        s.last_timestamp,
+                        s.duration_ms,
+                        s.message_count,
+                        s.model,
+                        s.indexed_at,
+                        s.provider,
+                        i64::from(on_disk),
+                        archived_at,
+                        s.last_seen.unwrap_or(now),
+                        s.extras,
+                        s.source_key,
+                        s.raw_cwd.as_deref().unwrap_or(&s.project_name),
+                        worktree_name,
+                        repo_remote,
+                    ],
+                )?;
+                let new_id = tx.last_insert_rowid();
+                existing.insert(dedup_key, (new_id, s.message_count, src_ts, src_tokens));
+                (new_id, false)
+            };
+
+            // Copy token_usage (preserving provider costs for legacy v5 `pi` sessions).
+            if src_has_token_usage {
+                let mut src_st = src.prepare_cached(&src_tu_sql)?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO token_usage (
+                        session_id, model, assistant_message_count, input_tokens, output_tokens,
+                        cache_creation_tokens, cache_read_tokens, cost_usd,
+                        inference_geo, speed, service_tier, iterations, cost_source, fast_usage
+                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    let cost_source: String = if !src_has_cost_source && s.provider == "pi" {
+                        "provider".to_string()
+                    } else {
+                        r.get::<_, String>(11)?
+                    };
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, Option<String>>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                        r.get::<_, i64>(5)?,
+                        r.get::<_, f64>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, Option<f64>>(8)?,
+                        r.get::<_, Option<String>>(9)?,
+                        r.get::<_, i64>(10)?,
+                        cost_source,
+                        r.get::<_, Option<String>>(12)?,
+                    ])?;
+                }
+            }
+
+            if has_tool_calls {
+                let mut src_st = src.prepare_cached(
+                    "SELECT tool_name, count FROM tool_calls WHERE session_id = ?",
+                )?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO tool_calls (session_id, tool_name, count) VALUES (?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                    ])?;
+                }
+            }
+
+            if has_turn_durations {
+                let mut src_st = src.prepare_cached(
+                    "SELECT turn_number, duration_ms, timestamp FROM turn_durations WHERE session_rowid = ?",
+                )?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO turn_durations (session_rowid, turn_number, duration_ms, timestamp) VALUES (?, ?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ])?;
+                }
+            }
+
+            if has_pr_links {
+                let mut src_st = src.prepare_cached(
+                    "SELECT pr_number, pr_url, pr_repository, timestamp FROM pr_links WHERE session_rowid = ?",
+                )?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO pr_links (session_rowid, pr_number, pr_url, pr_repository, timestamp) VALUES (?, ?, ?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Option<String>>(3)?,
+                    ])?;
+                }
+            }
+
+            if has_file_mods {
+                let mut src_st = src.prepare_cached(
+                    "SELECT file_path, is_snapshot_update FROM file_modifications WHERE session_rowid = ?",
+                )?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO file_modifications (session_rowid, file_path, is_snapshot_update) VALUES (?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                    ])?;
+                }
+            }
+
+            if has_thinking {
+                let mut src_st = src.prepare_cached(
+                    "SELECT thinking_blocks, thinking_tokens FROM thinking_usage WHERE session_rowid = ?",
+                )?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO thinking_usage (session_rowid, thinking_blocks, thinking_tokens) VALUES (?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<i64>>(1)?,
+                    ])?;
+                }
+            }
+
+            if has_stop_reasons {
+                let mut src_st = src.prepare_cached(
+                    "SELECT stop_reason, count FROM stop_reasons WHERE session_rowid = ?",
+                )?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO stop_reasons (session_rowid, stop_reason, count) VALUES (?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                    ])?;
+                }
+            }
+
+            if has_attachments {
+                let mut src_st = src.prepare_cached(
+                    "SELECT filename, mime_type FROM attachments WHERE session_rowid = ?",
+                )?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO attachments (session_rowid, filename, mime_type) VALUES (?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                    ])?;
+                }
+            }
+
+            if has_perms {
+                let mut src_st = src.prepare_cached(
+                    "SELECT mode, timestamp FROM permission_changes WHERE session_rowid = ?",
+                )?;
+                let mut dst_st = tx.prepare_cached(
+                    "INSERT INTO permission_changes (session_rowid, mode, timestamp) VALUES (?, ?, ?)",
+                )?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    dst_st.execute(params![
+                        dst_rowid,
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                    ])?;
+                }
+            }
+
+            // Copy messages + FTS5 postings (v9+ zstd or legacy v5-v8 plaintext).
+            if src_has_messages {
+                let mut src_st = src.prepare_cached(
+                    "SELECT message_type, timestamp, content_zstd FROM messages WHERE session_id = ? ORDER BY id ASC",
+                )?;
+                let mut ins_msg = tx.prepare_cached(
+                    "INSERT INTO messages (session_id, message_type, timestamp, content_zstd) VALUES (?, ?, ?, ?)",
+                )?;
+                let mut ins_fts =
+                    tx.prepare_cached("INSERT INTO messages_fts (rowid, content) VALUES (?, ?)")?;
+                let mut rows = src_st.query(params![s.id])?;
+                while let Some(r) = rows.next()? {
+                    let msg_type: i64 = r.get(0)?;
+                    let ts: Option<i64> = r.get(1)?;
+                    let blob: Vec<u8> = r.get(2)?;
+                    ins_msg.execute(params![dst_rowid, msg_type, ts, &blob])?;
+                    let msg_id = tx.last_insert_rowid();
+                    let text = decompress_message(&blob);
+                    ins_fts.execute(params![msg_id, text])?;
+                    report.messages_merged += 1;
+                }
+            } else if src_has_legacy_fts {
+                legacy_src_to_dst.insert(s.id, dst_rowid);
+            }
+
+            merged_dst_rowids.push(dst_rowid);
+            if is_update {
+                report.updated += 1;
+            } else {
+                report.inserted += 1;
+            }
+        }
+
+        // Single O(M) sequential pass over legacy v5-v8 `messages_fts` instead
+        // of an O(N*M) per-session unindexed scan; handles both INTEGER and TEXT
+        // `timestamp` and `session_id` affinities safely.
+        if src_has_legacy_fts && !legacy_src_to_dst.is_empty() {
+            let mut src_st = src.prepare(
+                "SELECT CAST(session_id AS INTEGER),
+                        message_type,
+                        CASE
+                            WHEN typeof(timestamp) = 'integer' THEN timestamp
+                            WHEN typeof(timestamp) = 'text' AND timestamp GLOB '[0-9]*' THEN CAST(timestamp AS INTEGER)
+                            ELSE NULL
+                        END,
+                        content
+                 FROM messages_fts
+                 ORDER BY rowid ASC",
+            )?;
+            let mut ins_msg = tx.prepare_cached(
+                "INSERT INTO messages (session_id, message_type, timestamp, content_zstd) VALUES (?, ?, ?, ?)",
+            )?;
+            let mut ins_fts =
+                tx.prepare_cached("INSERT INTO messages_fts (rowid, content) VALUES (?, ?)")?;
+            let mut rows = src_st.query([])?;
+            while let Some(r) = rows.next()? {
+                let Ok(src_sid) = r.get::<_, i64>(0) else {
+                    continue;
+                };
+                let Some(&dst_rowid) = legacy_src_to_dst.get(&src_sid) else {
+                    continue;
+                };
+                let role: String = r.get::<_, Option<String>>(1)?.unwrap_or_default();
+                let ts: Option<i64> = r.get(2)?;
+                let text: String = r.get::<_, Option<String>>(3)?.unwrap_or_default();
+                let blob = compress_message(&text)?;
+                ins_msg.execute(params![dst_rowid, encode_msg_type(&role), ts, &blob])?;
+                let msg_id = tx.last_insert_rowid();
+                ins_fts.execute(params![msg_id, text])?;
+                report.messages_merged += 1;
+            }
+        }
+
+        if report.inserted > 0 || report.updated > 0 {
+            reconcile_codex_copies(&tx)?;
+            // Reprice newly merged computed rows atomically inside the same
+            // transaction so active rates / pricing_overrides take effect
+            // immediately with zero half-committed state.
+            let mut sel = tx.prepare_cached(
+                "SELECT rowid, model, input_tokens, output_tokens,
+                        cache_creation_tokens, cache_read_tokens, cost_usd, fast_usage
+                 FROM token_usage
+                 WHERE session_id = ? AND cost_source = 'computed'",
+            )?;
+            let mut upd =
+                tx.prepare_cached("UPDATE token_usage SET cost_usd = ? WHERE rowid = ?")?;
+            type RepriceRow = (i64, Option<String>, i64, i64, i64, i64, f64, Option<String>);
+            for dst_id in &merged_dst_rowids {
+                let to_reprice: Vec<RepriceRow> = sel
+                    .query_map(params![dst_id], |r| {
+                        Ok((
+                            r.get(0)?,
+                            r.get(1)?,
+                            r.get(2)?,
+                            r.get(3)?,
+                            r.get(4)?,
+                            r.get(5)?,
+                            r.get(6)?,
+                            r.get(7)?,
+                        ))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                for (rowid, model, input, output, cache_w, cache_r, old_cost, fast_json) in
+                    to_reprice
+                {
+                    let usage = crate::types::TokenUsage {
+                        input_tokens: input as u64,
+                        output_tokens: output as u64,
+                        cache_creation_tokens: cache_w as u64,
+                        cache_read_tokens: cache_r as u64,
+                    };
+                    let fast = match fast_json.as_deref() {
+                        Some(s)
+                            if !s.is_empty()
+                                && s != "{\"input_tokens\":0,\"output_tokens\":0,\"cache_creation_tokens\":0,\"cache_read_tokens\":0}" =>
+                        {
+                            serde_json::from_str::<crate::types::TokenUsage>(s).unwrap_or_default()
+                        }
+                        _ => crate::types::TokenUsage::default(),
+                    };
+                    let cost = usage.cost_with_fast_usage(model.as_deref(), &fast);
+                    if !old_cost.is_finite() || (cost - old_cost).abs() > 1e-12 {
+                        upd.execute(params![cost, rowid])?;
+                    }
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(report)
+    }
+}
+
+/// Build a deduplication key for [`IndexStore::merge_from`] that treats empty
+/// `session_id` as absent and keeps Claude subagent transcripts distinct from
+/// their parent session (which shares the parent's `sessionId`).
+fn merge_dedup_key(
+    provider: &str,
+    session_id: Option<&str>,
+    parent_session_id: Option<&str>,
+    source_key: Option<&str>,
+    file_path: &str,
+) -> (String, String) {
+    let sid = session_id.map(str::trim).filter(|s| !s.is_empty());
+    let parent = parent_session_id.map(str::trim).filter(|s| !s.is_empty());
+    let skey = source_key.map(str::trim).filter(|s| !s.is_empty());
+
+    // Claude subagents carry their parent's sessionId + parent_session_id; use
+    // a stable discriminator (source_key or subagent filename) so they neither
+    // overwrite the parent nor collapse into one another.
+    if provider != "codex" && parent.is_some() {
+        let leaf = skey.unwrap_or_else(|| {
+            Path::new(file_path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(file_path)
+        });
+        let parent_id = parent.unwrap_or_default();
+        return (provider.to_string(), format!("{parent_id}::sub::{leaf}"));
+    }
+
+    let primary = sid.or(skey).unwrap_or(file_path);
+    (provider.to_string(), primary.to_string())
+}
+
+fn table_exists(conn: &Connection, table: &str) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
+        params![table],
+        |r| r.get::<_, bool>(0),
+    )
+    .unwrap_or(false)
+}
+
+fn table_columns(conn: &Connection, table: &str) -> Result<HashSet<String>> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let cols = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<HashSet<_>>>()?;
+    Ok(cols)
+}
+
+/// Keyset-paginated lazy iterator over [`IndexedSession`] rows.
+pub struct SessionIter<'a> {
+    store: &'a IndexStore,
+    project_filter: Option<String>,
+    file_filter: Option<String>,
+    pred: String,
+    pred_params: Vec<SqlValue>,
+    batch_size: usize,
+    /// Keyset cursor: `(first_timestamp, id)` of the last yielded row.
+    cursor: Option<(Option<i64>, i64)>,
+    remaining: Option<usize>,
+    buffer: std::collections::VecDeque<IndexedSession>,
+    done: bool,
+}
+
+impl SessionIter<'_> {
+    fn fetch_next_batch(&mut self) -> Result<()> {
+        let take = match self.remaining {
+            Some(0) => {
+                self.done = true;
+                return Ok(());
+            }
+            Some(rem) => rem.min(self.batch_size),
+            None => self.batch_size,
+        };
+        let project = opt_like(self.project_filter.as_deref());
+        let file = opt_like(self.file_filter.as_deref());
+        // Direct `ORDER BY s.first_timestamp DESC, s.id DESC` preserves SQLite
+        // index usage on `idx_sessions_timestamp` (NULLs sort last in DESC).
+        let cursor_clause = match self.cursor {
+            None => "",
+            Some((Some(_), _)) => {
+                " AND (s.first_timestamp < ? OR (s.first_timestamp = ? AND s.id < ?) OR s.first_timestamp IS NULL)"
+            }
+            Some((None, _)) => " AND (s.first_timestamp IS NULL AND s.id < ?)",
+        };
+        let sql = format!(
+            r#"SELECT s.id, s.provider, s.project_name, s.session_id, s.file_path,
+                      s.first_timestamp, s.last_timestamp, s.message_count, s.duration_ms,
+                      s.model, s.extras, s.present_on_disk, s.archived_at
+               FROM sessions s
+               WHERE (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ?)
+                 AND (? IS NULL OR EXISTS (
+                       SELECT 1 FROM file_modifications fm
+                       WHERE fm.session_rowid = s.id AND fm.file_path LIKE ?
+                 )){}{cursor_clause}
+               ORDER BY s.first_timestamp DESC, s.id DESC
+               LIMIT ?"#,
+            self.pred
+        );
+        let mut binds: Vec<SqlValue> = vec![
+            project.clone(),
+            project.clone(),
+            project,
+            file.clone(),
+            file,
+        ];
+        binds.extend(self.pred_params.clone());
+        match self.cursor {
+            Some((Some(ts), id)) => {
+                binds.push(SqlValue::Integer(ts));
+                binds.push(SqlValue::Integer(ts));
+                binds.push(SqlValue::Integer(id));
+            }
+            Some((None, id)) => {
+                binds.push(SqlValue::Integer(id));
+            }
+            None => {}
+        }
+        binds.push(SqlValue::Integer(take as i64));
+
+        let mut stmt = self.store.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(binds), |row| {
+            Ok(IndexedSession {
+                rowid: row.get(0)?,
+                provider: row.get(1)?,
+                project_name: row.get(2)?,
+                session_id: row.get(3)?,
+                file_path: row.get(4)?,
+                first_timestamp_ms: row.get(5)?,
+                last_timestamp_ms: row.get(6)?,
+                message_count: row.get(7)?,
+                duration_ms: row.get(8)?,
+                model: row.get(9)?,
+                extras: row.get(10)?,
+                present_on_disk: row.get::<_, i64>(11)? != 0,
+                archived_at: row.get(12)?,
+            })
+        })?;
+        let mut count = 0usize;
+        for row in rows {
+            let item = row?;
+            self.cursor = Some((item.first_timestamp_ms, item.rowid));
+            self.buffer.push_back(item);
+            count += 1;
+        }
+        if count < take {
+            self.done = true;
+        }
+        Ok(())
+    }
+}
+
+impl Iterator for SessionIter<'_> {
+    type Item = Result<IndexedSession>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.buffer.is_empty()
+            && !self.done
+            && let Err(err) = self.fetch_next_batch()
+        {
+            self.done = true;
+            return Some(Err(err));
+        }
+        let item = self.buffer.pop_front()?;
+        if let Some(rem) = &mut self.remaining {
+            *rem = rem.saturating_sub(1);
+            if *rem == 0 {
+                self.done = true;
+            }
+        }
+        Some(Ok(item))
+    }
+}
+
+/// Paginated lazy iterator over full-text [`SearchHit`] rows.
+pub struct SearchIter<'a> {
+    store: &'a IndexStore,
+    raw_query: String,
+    fts_query: String,
+    project_filter: Option<String>,
+    role_filter: Option<String>,
+    pred: String,
+    pred_params: Vec<SqlValue>,
+    context: usize,
+    batch_size: usize,
+    offset: usize,
+    remaining: Option<usize>,
+    buffer: std::collections::VecDeque<SearchHit>,
+    done: bool,
+}
+
+impl SearchIter<'_> {
+    fn fetch_next_batch(&mut self) -> Result<()> {
+        if self.fts_query.is_empty() {
+            self.done = true;
+            return Ok(());
+        }
+        let take = match self.remaining {
+            Some(0) => {
+                self.done = true;
+                return Ok(());
+            }
+            Some(rem) => rem.min(self.batch_size),
+            None => self.batch_size,
+        };
+        let fp = opt_like(self.project_filter.as_deref());
+        let role_code: SqlValue = match self
+            .role_filter
+            .as_deref()
+            .map(|r| r.trim().to_ascii_lowercase())
+        {
+            Some(ref r) if r == "user" => SqlValue::Integer(MSG_TYPE_USER),
+            Some(ref r) if r == "assistant" => SqlValue::Integer(MSG_TYPE_ASSISTANT),
+            Some(_) => SqlValue::Integer(-1),
+            None => SqlValue::Null,
+        };
+        let sql = format!(
+            r#"SELECT s.id, m.id, s.provider, s.project_name, s.session_id, m.timestamp,
+                      m.message_type, m.content_zstd, bm25(messages_fts)
+               FROM messages_fts
+               JOIN messages m ON m.id = messages_fts.rowid
+               JOIN sessions s ON s.id = m.session_id
+               WHERE messages_fts MATCH ?
+                 AND (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ? OR COALESCE(s.raw_cwd, '') LIKE ?)
+                 AND (? IS NULL OR m.message_type = ?){}
+               ORDER BY bm25(messages_fts), m.id ASC
+               LIMIT ? OFFSET ?"#,
+            self.pred
+        );
+        let mut binds: Vec<SqlValue> = vec![
+            SqlValue::Text(self.fts_query.clone()),
+            fp.clone(),
+            fp.clone(),
+            fp.clone(),
+            fp,
+            role_code.clone(),
+            role_code,
+        ];
+        binds.extend(self.pred_params.clone());
+        binds.push(SqlValue::Integer(take as i64));
+        binds.push(SqlValue::Integer(self.offset as i64));
+
+        let mut stmt = self.store.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(binds), |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<i64>>(5)?,
+                row.get::<_, i64>(6)?,
+                row.get::<_, Vec<u8>>(7)?,
+                row.get::<_, f64>(8)?,
+            ))
+        })?;
+        let mut count = 0usize;
+        for row in rows {
+            let (
+                session_rowid,
+                msg_id,
+                provider,
+                project_name,
+                session_id,
+                ts,
+                role_code,
+                blob,
+                rank,
+            ) = row?;
+            let content = decompress_message(&blob);
+            let snippet = build_snippet(&content, &self.raw_query, 20, false);
+            let (context_before, context_after) = if self.context > 0 {
+                (
+                    self.store
+                        .search_context(session_rowid, msg_id, self.context, true)?,
+                    self.store
+                        .search_context(session_rowid, msg_id, self.context, false)?,
+                )
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            self.buffer.push_back(SearchHit {
+                session_rowid,
+                message_rowid: msg_id,
+                provider,
+                project_name,
+                session_id,
+                message_timestamp_ms: ts,
+                message_type: decode_msg_type(role_code).to_string(),
+                snippet,
+                rank,
+                context_before,
+                context_after,
+            });
+            count += 1;
+        }
+        self.offset += count;
+        if count < take {
+            self.done = true;
+        }
+        Ok(())
+    }
+}
+
+impl Iterator for SearchIter<'_> {
+    type Item = Result<SearchHit>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.buffer.is_empty()
+            && !self.done
+            && let Err(err) = self.fetch_next_batch()
+        {
+            self.done = true;
+            return Some(Err(err));
+        }
+        let item = self.buffer.pop_front()?;
+        if let Some(rem) = &mut self.remaining {
+            *rem = rem.saturating_sub(1);
+            if *rem == 0 {
+                self.done = true;
+            }
+        }
+        Some(Ok(item))
     }
 }
 

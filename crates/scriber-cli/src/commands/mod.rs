@@ -4,6 +4,7 @@ pub mod cost;
 pub mod dashboard;
 pub mod export;
 pub mod files;
+pub mod mcp;
 pub mod models;
 pub mod projects;
 pub mod prs;

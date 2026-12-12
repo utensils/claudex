@@ -61,7 +61,14 @@ Persistent configuration lives in `~/.scriber/config.json` (or `$SCRIBER_DIR/con
   "projects": {
     "/tmp/my-worktree-*": "/Users/me/Projects/main-repo"
   },
-  "monthly_budget_usd": 250.0
+  "monthly_budget_usd": 250.0,
+  "pricing_overrides": {
+    "qwen-*": { "input_per_mtok": 0.5, "output_per_mtok": 1.5 }
+  },
+  "watch_alerts": {
+    "thresholds_pct": [75, 90, 100],
+    "notify": true
+  }
 }
 ```
 
@@ -140,10 +147,11 @@ Source builds require Rust 1.95+. Prebuilt binaries have no runtime dependencies
 | [`show <selector>`](https://utensils.io/scriber/commands/show)            | Inspect one session in full: cost, models, tools, files, PRs, turns, `--messages`         |
 | [`search <query>`](https://utensils.io/scriber/commands/search)           | Full-text search (FTS5) + cross-provider `--case-sensitive`, facets, and `--context`      |
 | [`cost`](https://utensils.io/scriber/commands/cost)                       | Unified spend analytics: `--by project\|model\|provider\|session\|day\|week`, `--budget`  |
-| [`stats`](https://utensils.io/scriber/commands/stats)                     | Summary and telemetry: `--tools`, `--files`, `--prs`, `--turns`, `--timeline`, `--activity` |
-| [`export <selector>`](https://utensils.io/scriber/commands/export)        | Export live or retained transcripts as Markdown or JSON (`--json`)                        |
-| [`sync`](https://utensils.io/scriber/commands/sync)                       | Incremental sync, read-only `--status` / `--deep` provider health, `--prune`, `--vacuum`  |
-| [`watch`](https://utensils.io/scriber/commands/watch)                     | Tail Claude Code's debug log in real time                                                 |
+| [`stats`](https://utensils.io/scriber/commands/stats)                     | Summary and telemetry: `--tools`, `--canonical`, `--files`, `--prs`, `--turns`, `--timeline`, `--activity` |
+| [`export <selector>`](https://utensils.io/scriber/commands/export)        | Export live or retained transcripts as Markdown or JSON (`--json`)                                         |
+| [`sync`](https://utensils.io/scriber/commands/sync)                       | Incremental sync, read-only `--status` / `--deep`, `--merge <db>`, `--prune`, `--vacuum`, `--rebuild`      |
+| [`mcp`](https://utensils.io/scriber/commands/mcp)                         | Read-only stdio MCP server exposing scriber tools to coding agents                                         |
+| [`watch`](https://utensils.io/scriber/commands/watch)                     | Tail Claude Code's debug log in real time and evaluate monthly budget alert hooks                          |
 | [`skills`](https://utensils.io/scriber/commands/skills)                   | Generate or install the agent skill (Claude Code, Agents/Codex, Antigravity, Cursor, …)   |
 | [`completions <shell>`](https://utensils.io/scriber/commands/completions) | Generate shell completions (bash, zsh, fish, elvish, powershell)                          |
 | [`update`](https://utensils.io/scriber/commands/update)                   | Self-update scriber (`--check --json`), or print the upgrade recipe for Nix/cargo/brew    |

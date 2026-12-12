@@ -1,3 +1,6 @@
+use std::collections::BTreeMap;
+use std::sync::{LazyLock, RwLock};
+
 use chrono::{DateTime, Utc};
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -8,11 +11,161 @@ pub struct TokenUsage {
     pub cache_read_tokens: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModelPricing {
     pub input_per_mtok: f64,
     pub output_per_mtok: f64,
+    #[serde(default)]
     pub cache_write_per_mtok: f64,
+    #[serde(default)]
     pub cache_read_per_mtok: f64,
+}
+
+type PricingOverrideRegistry = (Vec<(String, ModelPricing)>, String);
+
+static PRICING_OVERRIDES: LazyLock<RwLock<PricingOverrideRegistry>> =
+    LazyLock::new(|| RwLock::new((Vec::new(), String::new())));
+
+fn normalize_pricing_overrides(
+    overrides: &BTreeMap<String, ModelPricing>,
+) -> Vec<(String, ModelPricing)> {
+    let mut deduped: BTreeMap<String, ModelPricing> = BTreeMap::new();
+    for (k, v) in overrides {
+        let key = k.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            continue;
+        }
+        if !v.input_per_mtok.is_finite()
+            || v.input_per_mtok < 0.0
+            || !v.output_per_mtok.is_finite()
+            || v.output_per_mtok < 0.0
+            || !v.cache_write_per_mtok.is_finite()
+            || v.cache_write_per_mtok < 0.0
+            || !v.cache_read_per_mtok.is_finite()
+            || v.cache_read_per_mtok < 0.0
+        {
+            continue;
+        }
+        deduped.insert(key, v.clone());
+    }
+    let mut entries: Vec<(String, ModelPricing)> = deduped.into_iter().collect();
+    entries.sort_by(|a, b| {
+        let a_wild = a.0.contains('*');
+        let b_wild = b.0.contains('*');
+        a_wild
+            .cmp(&b_wild)
+            .then_with(|| b.0.len().cmp(&a.0.len()))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    entries
+}
+
+fn fingerprint_normalized_entries(entries: &[(String, ModelPricing)]) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut sorted: Vec<&(String, ModelPricing)> = entries.iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = String::new();
+    for (k, v) in sorted {
+        out.push_str(&format!(
+            "{k}={:.6}:{:.6}:{:.6}:{:.6};",
+            v.input_per_mtok, v.output_per_mtok, v.cache_write_per_mtok, v.cache_read_per_mtok
+        ));
+    }
+    out
+}
+
+/// Validate a custom pricing override map before applying it.
+pub fn validate_pricing_overrides(
+    overrides: &BTreeMap<String, ModelPricing>,
+) -> anyhow::Result<()> {
+    for (pattern, pricing) in overrides {
+        if pattern.trim().is_empty() {
+            anyhow::bail!("pricing_overrides pattern must not be empty");
+        }
+        for (field, val) in [
+            ("input_per_mtok", pricing.input_per_mtok),
+            ("output_per_mtok", pricing.output_per_mtok),
+            ("cache_write_per_mtok", pricing.cache_write_per_mtok),
+            ("cache_read_per_mtok", pricing.cache_read_per_mtok),
+        ] {
+            if !val.is_finite() || val < 0.0 {
+                anyhow::bail!(
+                    "pricing_overrides[{pattern:?}].{field} must be a non-negative finite number"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Install process-wide custom model rate overrides (loaded from `config.json`
+/// `pricing_overrides` or `ScriberConfig::pricing_overrides`). Exact patterns
+/// take precedence over wildcard (`*`) patterns, and longer patterns match
+/// before shorter ones.
+pub fn set_pricing_overrides(overrides: &BTreeMap<String, ModelPricing>) {
+    let entries = normalize_pricing_overrides(overrides);
+    let fp = fingerprint_normalized_entries(&entries);
+    if let Ok(mut guard) = PRICING_OVERRIDES.write() {
+        *guard = (entries, fp);
+    }
+}
+
+/// Deterministic fingerprint of a pricing override map (empty when no overrides
+/// are configured), used by `IndexStore` to trigger automatic in-place
+/// repricing whenever custom rates change.
+pub fn pricing_overrides_fingerprint(overrides: &BTreeMap<String, ModelPricing>) -> String {
+    let entries = normalize_pricing_overrides(overrides);
+    fingerprint_normalized_entries(&entries)
+}
+
+/// Return the fingerprint of currently active pricing overrides.
+pub fn active_pricing_overrides_fingerprint() -> String {
+    PRICING_OVERRIDES
+        .read()
+        .map(|g| g.1.clone())
+        .unwrap_or_default()
+}
+
+fn glob_matches(pattern: &str, text: &str) -> bool {
+    if !pattern.contains('*') {
+        return pattern == text;
+    }
+    let parts: Vec<&str> = pattern.split('*').collect();
+    let mut pos = 0usize;
+    for (idx, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            continue;
+        }
+        if idx == 0 {
+            if !text.starts_with(part) {
+                return false;
+            }
+            pos = part.len();
+        } else if idx == parts.len() - 1 {
+            if !text[pos..].ends_with(part) {
+                return false;
+            }
+            pos = text.len();
+        } else if let Some(found) = text[pos..].find(part) {
+            pos += found + part.len();
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+fn lookup_pricing_override(raw_lower: &str) -> Option<ModelPricing> {
+    let guard = PRICING_OVERRIDES.read().ok()?;
+    for (pattern, pricing) in &guard.0 {
+        if glob_matches(pattern, raw_lower) {
+            return Some(pricing.clone());
+        }
+    }
+    None
 }
 
 impl ModelPricing {
@@ -26,6 +179,11 @@ impl ModelPricing {
     /// fabricating Sonnet charges for Ollama/MLX/vLLM/OpenRouter-style models.
     pub fn for_model(model: Option<&str>) -> Self {
         let raw = model.unwrap_or("").trim().to_ascii_lowercase();
+        if !raw.is_empty()
+            && let Some(overridden) = lookup_pricing_override(&raw)
+        {
+            return overridden;
+        }
         if raw.is_empty() {
             return sonnet_pricing();
         }

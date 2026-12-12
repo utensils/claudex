@@ -3,7 +3,6 @@ use anyhow::Result;
 use crate::cli::ResolvedFilter;
 use crate::ui;
 use scriber::providers::enabled_default;
-use scriber::store::short_name;
 
 pub fn run(project: Option<&str>, limit: usize, json: bool, filter: &ResolvedFilter) -> Result<()> {
     let providers: Vec<_> = enabled_default()?
@@ -56,7 +55,7 @@ pub fn run(project: Option<&str>, limit: usize, json: bool, filter: &ResolvedFil
             r.pr_repository.clone()
         };
         table.add_row([
-            ui::cell_project(&short_name(&r.project)),
+            ui::cell_project(&ui::display_project(&r.project)),
             ui::cell_plain(format!("#{}", ui::fmt_count(r.pr_number as u64))),
             ui::cell_dim(&repo),
             ui::cell_plain(r.pr_url.clone()),

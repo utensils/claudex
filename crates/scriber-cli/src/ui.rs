@@ -110,8 +110,38 @@ where
 // command gets the same palette. Comfy-table strips styling automatically
 // when the table is in non-TTY mode (`--color never` calls `force_no_tty`).
 
+/// Shorten a leading `$HOME` prefix to `~` for compact human-readable tables.
+/// JSON outputs keep the full absolute path.
+pub fn shorten_home(path: &str) -> String {
+    if path.starts_with('~') || (!path.starts_with('/') && !path.contains('\\')) {
+        return path.to_string();
+    }
+    let Some(home) = dirs::home_dir() else {
+        return path.to_string();
+    };
+    let home_str = home.to_string_lossy();
+    let home_trimmed = home_str.trim_end_matches(['/', '\\']);
+    if home_trimmed.is_empty() {
+        return path.to_string();
+    }
+    if path == home_trimmed {
+        return "~".to_string();
+    }
+    if let Some(rest) = path.strip_prefix(home_trimmed)
+        && (rest.starts_with('/') || rest.starts_with('\\'))
+    {
+        return format!("~{rest}");
+    }
+    path.to_string()
+}
+
+/// Shorten `$HOME` to `~` and apply `short_name` truncation for narrow tables.
+pub fn display_project(path: &str) -> String {
+    scriber::store::short_name(&shorten_home(path))
+}
+
 pub fn cell_project(s: &str) -> Cell {
-    Cell::new(s).fg(Color::Cyan)
+    Cell::new(shorten_home(s)).fg(Color::Cyan)
 }
 
 /// Whether a result set spans more than one provider — used to decide if a
@@ -229,18 +259,20 @@ fn group_thousands_u64(n: u64) -> String {
 // cost is negligible for report output. Keep helpers semantic, not color-named.
 
 pub fn project(s: &str) -> String {
+    let short = shorten_home(s);
     if color_on() {
-        s.bright_blue().to_string()
+        short.bright_blue().to_string()
     } else {
-        s.to_string()
+        short
     }
 }
 
 pub fn project_headline(s: &str) -> String {
+    let short = shorten_home(s);
     if color_on() {
-        s.bright_blue().bold().to_string()
+        short.bright_blue().bold().to_string()
     } else {
-        s.to_string()
+        short
     }
 }
 

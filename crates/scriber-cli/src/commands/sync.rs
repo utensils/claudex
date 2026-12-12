@@ -4,11 +4,14 @@
 //! `--deep` are strictly read-only when no write flag (`--rebuild`, `--prune`,
 //! `--vacuum`) is supplied.
 
+use std::path::Path;
+
 use anyhow::{Result, bail};
 use chrono::DateTime;
 
 use crate::cli::ResolvedFilter;
 use crate::ui;
+use scriber::index::MergeReport;
 use scriber::providers::enabled_default;
 
 pub struct SyncOptions<'a> {
@@ -16,6 +19,7 @@ pub struct SyncOptions<'a> {
     pub status: bool,
     pub deep: bool,
     pub prune_days: Option<u64>,
+    pub merge: Option<&'a Path>,
     pub vacuum: bool,
     pub json: bool,
     pub filter: &'a ResolvedFilter,
@@ -25,14 +29,28 @@ pub fn run(opts: SyncOptions<'_>) -> Result<()> {
     if opts.rebuild && opts.prune_days.is_some() {
         bail!("--rebuild and --prune cannot be combined");
     }
+    if opts.rebuild && opts.merge.is_some() {
+        bail!("--rebuild and --merge cannot be combined");
+    }
+    if opts.merge.is_some() && opts.prune_days.is_some() {
+        bail!("--merge and --prune cannot be combined");
+    }
+    if opts.merge.is_some() && !opts.filter.is_unfiltered() {
+        bail!(
+            "--merge imports all deduplicated sessions and cannot be combined with filters (--provider/--model/--since/--until/--on-disk-only)"
+        );
+    }
     if opts.rebuild && !opts.filter.is_unfiltered() {
         bail!(
             "--rebuild wipes the entire index and cannot be combined with filters (--provider/--model/--since/--until/--on-disk-only)"
         );
     }
 
-    let read_only_inspect =
-        (opts.status || opts.deep) && !opts.rebuild && opts.prune_days.is_none() && !opts.vacuum;
+    let read_only_inspect = (opts.status || opts.deep)
+        && !opts.rebuild
+        && opts.prune_days.is_none()
+        && opts.merge.is_none()
+        && !opts.vacuum;
 
     if !read_only_inspect
         && opts.prune_days.is_none()
@@ -51,9 +69,29 @@ pub fn run(opts: SyncOptions<'_>) -> Result<()> {
 
     let mut indexed_count: Option<usize> = None;
     let mut pruned_count: Option<usize> = None;
+    let mut merge_report: Option<MergeReport> = None;
     let mut vacuumed = false;
 
-    if opts.rebuild {
+    if let Some(merge_path) = opts.merge {
+        let spinner = ui::Spinner::start(format!(
+            "Merging index from {}...",
+            ui::shorten_home(&merge_path.display().to_string())
+        ));
+        let res = idx.merge_from(merge_path);
+        spinner.finish();
+        let report = res?;
+        if !opts.json {
+            println!(
+                "Merged {}: {} inserted, {} updated, {} skipped ({} messages).",
+                ui::shorten_home(&merge_path.display().to_string()),
+                ui::fmt_count(report.inserted as u64),
+                ui::fmt_count(report.updated as u64),
+                ui::fmt_count(report.skipped as u64),
+                ui::fmt_count(report.messages_merged as u64),
+            );
+        }
+        merge_report = Some(report);
+    } else if opts.rebuild {
         let spinner = ui::Spinner::start("Rebuilding index (full)...");
         let res = idx.force_rebuild(&all_providers);
         spinner.finish();
@@ -94,6 +132,7 @@ pub fn run(opts: SyncOptions<'_>) -> Result<()> {
             &opts,
             indexed_count,
             pruned_count,
+            merge_report.as_ref(),
             vacuumed,
         );
     }
@@ -119,6 +158,7 @@ pub fn run(opts: SyncOptions<'_>) -> Result<()> {
         &opts,
         indexed_count,
         pruned_count,
+        merge_report.as_ref(),
         vacuumed,
     )
 }
@@ -129,6 +169,7 @@ fn finish_sync(
     opts: &SyncOptions<'_>,
     indexed_count: Option<usize>,
     pruned_count: Option<usize>,
+    merge_report: Option<&MergeReport>,
     vacuumed: bool,
 ) -> Result<()> {
     let count_key = if opts.rebuild {
@@ -181,6 +222,9 @@ fn finish_sync(
             if let Some(n) = pruned_count {
                 payload["pruned_sessions"] = serde_json::json!(n);
             }
+            if let Some(m) = merge_report {
+                payload["merge"] = serde_json::json!(m);
+            }
             if vacuumed {
                 payload["vacuumed"] = serde_json::json!(true);
             }
@@ -222,7 +266,7 @@ fn finish_sync(
                     .unwrap_or_else(|| "-".to_string());
                 table.add_row([
                     ui::cell_provider(&r.provider),
-                    ui::cell_dim(&r.root_dir),
+                    ui::cell_dim(&ui::shorten_home(&r.root_dir)),
                     ui::cell_count(r.discovered_files as u64),
                     ui::cell_count(r.indexed_sessions as u64),
                     ui::cell_count(r.live_sessions as u64),
@@ -246,6 +290,9 @@ fn finish_sync(
         }
         if let Some(n) = pruned_count {
             payload.insert("pruned_sessions".to_string(), serde_json::json!(n));
+        }
+        if let Some(m) = merge_report {
+            payload.insert("merge".to_string(), serde_json::json!(m));
         }
         if vacuumed {
             payload.insert("vacuumed".to_string(), serde_json::json!(true));

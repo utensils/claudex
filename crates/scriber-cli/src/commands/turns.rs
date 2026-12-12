@@ -4,7 +4,6 @@ use crate::cli::ResolvedFilter;
 use crate::commands::sessions::format_duration;
 use crate::ui;
 use scriber::providers::enabled_default;
-use scriber::store::short_name;
 
 pub fn run(project: Option<&str>, limit: usize, json: bool, filter: &ResolvedFilter) -> Result<()> {
     let providers = enabled_default()?;
@@ -40,7 +39,7 @@ pub fn run(project: Option<&str>, limit: usize, json: bool, filter: &ResolvedFil
     ui::right_align(&mut table, &[1, 2, 3, 4, 5]);
     for r in &rows {
         table.add_row([
-            ui::cell_project(&short_name(&r.project)),
+            ui::cell_project(&ui::display_project(&r.project)),
             ui::cell_count(r.turn_count as u64),
             ui::cell_plain(format_duration(r.avg_duration_ms as u64)),
             ui::cell_plain(format_duration(r.p50_duration_ms as u64)),

@@ -8,7 +8,6 @@ use crate::ui;
 use scriber::filter::{ResolvedFilter, parse_when};
 use scriber::providers::enabled_default;
 use scriber::stats::format_duration;
-use scriber::store::short_name;
 
 pub fn run() -> Result<()> {
     let providers = enabled_default()?;
@@ -63,7 +62,7 @@ pub fn run() -> Result<()> {
                 "-".to_string()
             };
             table.add_row([
-                ui::cell_project(&short_name(&p.project)),
+                ui::cell_project(&ui::display_project(&p.project)),
                 ui::cell_dim(&wt_str),
                 ui::cell_count(p.session_count as u64),
                 ui::cell_plain(p.providers.join(", ")),
@@ -105,7 +104,7 @@ pub fn run() -> Result<()> {
                 .map(|m| m.trim_start_matches("claude-"))
                 .unwrap_or("-");
             let mut cells = vec![
-                ui::cell_project(&short_name(&s.project_name)),
+                ui::cell_project(&ui::display_project(&s.project_name)),
                 ui::cell_dim(&sid),
                 ui::cell_dim(&date),
                 ui::cell_count(s.message_count as u64),

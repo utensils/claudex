@@ -9,25 +9,28 @@ use crate::commands::open_fresh_index;
 use crate::ui;
 use scriber::parser::parse_session;
 use scriber::providers::enabled_default;
-use scriber::store::{SessionStore, decode_project_name, display_project_name, short_name};
+use scriber::stats::canonical_tool_name;
+use scriber::store::{SessionStore, decode_project_name, display_project_name};
 
 pub fn run(
     project: Option<&str>,
     per_session: bool,
+    canonical: bool,
     limit: usize,
     json: bool,
     no_index: bool,
     filter: &ResolvedFilter,
 ) -> Result<()> {
     if no_index {
-        return run_from_files(project, per_session, limit, json, filter);
+        return run_from_files(project, per_session, canonical, limit, json, filter);
     }
-    run_indexed(project, per_session, limit, json, filter)
+    run_indexed(project, per_session, canonical, limit, json, filter)
 }
 
 fn run_indexed(
     project: Option<&str>,
     per_session: bool,
+    canonical: bool,
     limit: usize,
     json: bool,
     filter: &ResolvedFilter,
@@ -36,7 +39,18 @@ fn run_indexed(
     let idx = open_fresh_index(&providers)?;
 
     if per_session {
-        let rows = idx.query_tools_per_session(project, filter, limit)?;
+        let mut rows = idx.query_tools_per_session(project, filter, limit)?;
+        if canonical {
+            for r in &mut rows {
+                let mut grouped: HashMap<String, i64> = HashMap::new();
+                for (name, count) in &r.tools {
+                    *grouped
+                        .entry(canonical_tool_name(name).to_string())
+                        .or_insert(0) += *count;
+                }
+                r.tools = grouped;
+            }
+        }
 
         if json {
             let output: Vec<_> = rows
@@ -90,7 +104,7 @@ fn run_indexed(
                 .map(|(k, v)| format!("{}({})", k, ui::fmt_count(**v as u64)))
                 .collect();
             table.add_row([
-                ui::cell_project(&short_name(&r.project)),
+                ui::cell_project(&ui::display_project(&r.project)),
                 ui::cell_dim(&sid),
                 ui::cell_dim(&date),
                 ui::cell_plain(top.join(", ")),
@@ -101,7 +115,31 @@ fn run_indexed(
         return Ok(());
     }
 
-    let rows = idx.query_tools_aggregate(project, filter, limit)?;
+    let rows = if canonical {
+        let all_rows = idx.query_all_tools_aggregate(project, filter)?;
+        let mut grouped: HashMap<&'static str, i64> = HashMap::new();
+        for r in all_rows {
+            *grouped
+                .entry(canonical_tool_name(&r.tool_name))
+                .or_insert(0) += r.count;
+        }
+        let mut merged: Vec<scriber::index::ToolRow> = grouped
+            .into_iter()
+            .map(|(name, count)| scriber::index::ToolRow {
+                tool_name: name.to_string(),
+                count,
+            })
+            .collect();
+        merged.sort_by(|a, b| {
+            b.count
+                .cmp(&a.count)
+                .then_with(|| a.tool_name.cmp(&b.tool_name))
+        });
+        merged.truncate(limit);
+        merged
+    } else {
+        idx.query_tools_aggregate(project, filter, limit)?
+    };
 
     if json {
         let output: Vec<_> = rows
@@ -125,6 +163,7 @@ fn run_indexed(
 fn run_from_files(
     project: Option<&str>,
     per_session: bool,
+    canonical: bool,
     limit: usize,
     json: bool,
     filter: &ResolvedFilter,
@@ -134,14 +173,15 @@ fn run_from_files(
     let store = SessionStore::new()?;
     let files = store.all_session_files(project)?;
     if per_session {
-        run_per_session(files, limit, json, filter)
+        run_per_session(files, canonical, limit, json, filter)
     } else {
-        run_aggregate(files, limit, json, filter)
+        run_aggregate(files, canonical, limit, json, filter)
     }
 }
 
 fn run_aggregate(
     files: Vec<(String, PathBuf)>,
+    canonical: bool,
     limit: usize,
     json: bool,
     filter: &ResolvedFilter,
@@ -157,7 +197,12 @@ fn run_aggregate(
             continue;
         }
         for name in stats.tool_names {
-            *counts.entry(name).or_insert(0) += 1;
+            let key = if canonical {
+                canonical_tool_name(&name).to_string()
+            } else {
+                name
+            };
+            *counts.entry(key).or_insert(0) += 1;
         }
     }
 
@@ -186,6 +231,7 @@ fn run_aggregate(
 
 fn run_per_session(
     files: Vec<(String, PathBuf)>,
+    canonical: bool,
     limit: usize,
     json: bool,
     filter: &ResolvedFilter,
@@ -204,7 +250,12 @@ fn run_per_session(
         }
         let mut counts: HashMap<String, u64> = HashMap::new();
         for name in &stats.tool_names {
-            *counts.entry(name.clone()).or_insert(0) += 1;
+            let key = if canonical {
+                canonical_tool_name(name).to_string()
+            } else {
+                name.clone()
+            };
+            *counts.entry(key).or_insert(0) += 1;
         }
         rows.push((
             display_project_name(&decode_project_name(project_raw)),
@@ -265,7 +316,7 @@ fn run_per_session(
             .map(|(k, v)| format!("{}({})", k, ui::fmt_count(**v)))
             .collect();
         table.add_row([
-            ui::cell_project(&short_name(project)),
+            ui::cell_project(&ui::display_project(project)),
             ui::cell_dim(&sid),
             ui::cell_dim(&date),
             ui::cell_plain(top.join(", ")),

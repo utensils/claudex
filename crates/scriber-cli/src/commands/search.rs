@@ -6,7 +6,7 @@ use crate::ui;
 use scriber::index::SearchFtsOptions;
 use scriber::parser::{parse_session, stream_records};
 use scriber::providers::enabled_default;
-use scriber::store::{SessionStore, decode_project_name, short_name};
+use scriber::store::{SessionStore, decode_project_name};
 
 pub struct SearchCommand<'a> {
     pub query: &'a str,
@@ -98,7 +98,7 @@ fn run_indexed(opts: &SearchCommand<'_>) -> Result<()> {
             .chars()
             .take(8)
             .collect();
-        let project_display = short_name(&hit.project_name);
+        let project_display = ui::display_project(&hit.project_name);
 
         let prefix = if show_provider {
             format!("{} ", ui::record_type(&hit.provider))
@@ -199,7 +199,7 @@ fn run_from_files(opts: &SearchCommand<'_>) -> Result<()> {
             continue;
         }
 
-        let project_display = short_name(&decode_project_name(project_raw));
+        let project_display = ui::display_project(&decode_project_name(project_raw));
         let mut session_date = None;
         let mut session_id: Option<String> = None;
         let mut stop = false;

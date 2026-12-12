@@ -19,6 +19,7 @@ pub struct StatsOptions<'a> {
     pub weekly: bool,
     pub activity: bool,
     pub per_session: bool,
+    pub canonical: bool,
     pub path: Option<&'a str>,
     pub plan: Plan,
     pub limit: usize,
@@ -48,6 +49,9 @@ pub fn run(opts: StatsOptions<'_>) -> Result<()> {
     if opts.per_session && !opts.tools {
         bail!("--per-session can only be used with --tools");
     }
+    if opts.canonical && views > 0 && !opts.tools {
+        bail!("--canonical applies to the default summary view or --tools");
+    }
     if opts.path.is_some() && !opts.files {
         bail!("--path can only be used with --files");
     }
@@ -59,6 +63,7 @@ pub fn run(opts: StatsOptions<'_>) -> Result<()> {
         return tools::run(
             opts.project,
             opts.per_session,
+            opts.canonical,
             opts.limit,
             opts.json,
             opts.no_index,
@@ -107,5 +112,11 @@ pub fn run(opts: StatsOptions<'_>) -> Result<()> {
             "--project is not supported with the default summary view; use --tools, --files, --prs, or --turns"
         );
     }
-    summary::run(opts.json, opts.no_index, opts.plan, opts.filter)
+    summary::run(
+        opts.json,
+        opts.no_index,
+        opts.canonical,
+        opts.plan,
+        opts.filter,
+    )
 }

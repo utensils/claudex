@@ -276,13 +276,14 @@ scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
   claude-code --dir . --force`; a drift-guard test enforces it).
 - `crates/scriber-cli/src/ui.rs` — single home for every presentation concern:
   palette, table builder, spinner, number formatters, and color choice.
-- `crates/scriber-cli/src/commands/*.rs` — streamlined CLI modules (8 core + 4 system):
+- `crates/scriber-cli/src/commands/*.rs` — streamlined CLI modules (8 core + 5 system):
   bare `scriber` (`dashboard`), `projects`, `sessions`, `show` (`session`),
   `search`, `cost` (with `--by project|model|provider|session|day|week`,
-  `--budget`, `--plan`), `stats` (`summary`/`tools`/`files`/`prs`/`turns`/
-  `timeline`/`activity`), `export`, `sync` (with read-only `--status`/`--deep`,
-  `--prune`, `--vacuum`, `--rebuild`), plus System commands `watch`, `skills`,
-  `completions`, and `update`.
+  `--budget`, `--plan`), `stats` (`summary`/`tools`/`--canonical`/`files`/`prs`/
+  `turns`/`timeline`/`activity`), `export`, `sync` (with read-only `--status`/
+  `--deep`, `--merge <db>`, `--prune`, `--vacuum`, `--rebuild`), plus System
+  commands `mcp`, `watch` (with `--check-alerts`/`--alert-cmd`/`--notify`),
+  `skills`, `completions`, and `update`.
 - `crates/scriber/tests/*.rs` — library and index/provider integration tests,
   including API facade coverage and dependency hygiene.
 - `crates/scriber-cli/tests/*.rs` — end-to-end subprocess, completions, and
@@ -299,12 +300,14 @@ scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
   reporting spans every provider whose root exists (`providers::enabled_default()`).
   Filtering happens at query time (`--provider`), never at sync time — the index
   always holds everything available.
-- **Schema v9 + zstd-compressed messages & contentless FTS5.** `messages` stores
+- **Schema v10 + zstd-compressed messages & contentless FTS5.** `messages` stores
   zstd-compressed blobs (`content_zstd`) paired with a contentless FTS5 table
   (`content='', contentless_delete=1`) and `AFTER DELETE` trigger; `sessions`
   stores `raw_cwd`, `worktree_name`, and `repo_remote`. `IndexStore::open_at`
-  takes a fast read-only check path when schema/revisions are current; ingestion
-  uses bounded parallel waves (256 files/wave) and `BEGIN IMMEDIATE` transactions.
+  takes a fast read-only check path when schema/revisions/pricing overrides are
+  current; ingestion uses bounded parallel waves (256 files/wave) and
+  `BEGIN IMMEDIATE` transactions. `IndexStore::merge_from` supports read-only
+  multi-machine merging from v9+ and legacy v5–v8 databases.
 - **Extra session directories are additive.** `config::SourceConfig` loads `config.json` from the state directory, `SCRIBER_CONFIG`, or CLI `--config`; repeatable global `--session-dir PROVIDER=PATH` adds directories for every provider. Relative config paths resolve beside the file. `AdditionalProvider` unions and deduplicates all sources before retention reconciliation; the complete root list stamps freshness. Database-backed providers override `source_fingerprint` for virtual session paths. Library callers can use `Scriber::with_sources`.
 - **The index is retentive, not a cache.** A session whose source file is archived or deleted is soft-deleted (`present_on_disk=0`, `archived_at` stamped) and RETAINED with its derived rows + FTS. The ONLY destructive path is `scriber sync --rebuild` (`force_rebuild`). Per-provider sync scoping (`WHERE provider = ?`) is mandatory so one provider's sync never archives another's rows.
 - **Index staleness window = 300 s** (`STALE_SECS`), tracked per provider (`last_sync:<id>` / `sessions_root:<id>` meta keys). `scriber sync` forces sync; `scriber sync --rebuild` wipes and rebuilds; `scriber sync --status` is strictly read-only.

@@ -35,9 +35,12 @@ deleted or archived on disk are **retained** in the index (`present_on_disk=0`).
 | "How much did I spend by project / model / provider / day / week?" | `scriber cost --by <project\|model\|provider\|session\|day\|week> --since 30d --json` |
 | "Am I on track for my monthly budget?" | `scriber cost --budget 250 --json` (or bare `--budget` if configured) |
 | "Flat-monthly subscription leverage" | `scriber stats --plan flat-monthly:250 --json` |
-| "Most-used tools / hot files / PRs / turn latency / timeline" | `scriber stats --<tools\|files\|prs\|turns\|timeline\|weekly\|activity> --json` |
+| "Most-used tools / hot files / PRs / turn latency / timeline" | `scriber stats --<tools\|files\|prs\|turns\|timeline\|weekly\|activity> --json` (add `--canonical` for cross-harness tool/stop-reason families) |
 | "Export a session (even if deleted from disk)" | `scriber export <id-prefix> --json` or `--format markdown` |
 | "Check provider health / root dirs (read-only)" | `scriber sync --status --json` (add `--deep` to count parse failures) |
+| "Merge another machine's index into this one" | `scriber sync --merge <other-index.db> --json` |
+| "Evaluate monthly budget alerts once (cron/CI)" | `scriber watch --check-alerts --budget 250 --json` |
+| "Run scriber as an MCP server for coding agents" | `scriber mcp` (stdio JSON-RPC 2.0 server; configure in harness MCP settings) |
 
 ## Commands
 
@@ -49,7 +52,8 @@ deleted or archived on disk are **retained** in the index (`present_on_disk=0`).
 - `scriber stats` — Activity summary and telemetry (tools, files, PRs, turns, timeline, activity)
 - `scriber export` — Export session transcripts to Markdown or JSON (including retained sessions)
 - `scriber sync` — Sync the session index, inspect provider health, or prune/vacuum the database
-- `scriber watch` — Tail Claude Code's debug log in real time with formatted output
+- `scriber mcp` — Run a read-only stdio MCP server exposing scriber tools to coding agents
+- `scriber watch` — Tail Claude Code's debug log in real time and optionally watch monthly budget alerts
 - `scriber skills` — Generate or install the scriber agent skill for coding harnesses
 - `scriber completions` — Generate shell completions
 - `scriber update` — Self-update to the latest scriber release (or a specific tag)
@@ -76,14 +80,15 @@ Run `scriber <command> --help` for full flags.
   {
     "providers": { "codex": { "session_dirs": ["/extra/codex"] } },
     "projects": { "/tmp/ephemeral-wt*": "/Users/me/Projects/main-repo" },
-    "monthly_budget_usd": 250.0
+    "monthly_budget_usd": 250.0,
+    "pricing_overrides": { "qwen-*": { "input_per_mtok": 0.5, "output_per_mtok": 1.5 } }
   }
   ```
 
 ## Agent Guardrails
 
 1. **Always pass `--json`** when parsing command output programmatically; avoid scraping human tables.
-2. **Never run `scriber watch`** — it blocks forever tailing a live log file.
+2. **Never run `scriber watch` (without `--check-alerts`) or `scriber mcp`** inside an agent shell tool — both block waiting on live input.
 3. **Never run `scriber sync --rebuild`** unless the user explicitly asks to wipe and rebuild the index (it discards retained off-disk history).
 4. **Use `scriber sync --status --json`** for read-only health/provider diagnostics without triggering a sync.
 5. **Keep queries bounded** with `--limit` and `--since` on large multi-provider indexes; prefer `scriber show <id>` before `--messages` when metadata suffices.

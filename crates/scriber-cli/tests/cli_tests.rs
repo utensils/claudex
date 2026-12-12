@@ -1629,7 +1629,10 @@ fn representative_help_outputs_include_examples() {
             "scriber cost --by model --since 30d",
         ),
         (&["projects", "--help"][..], "scriber projects --worktrees"),
-        (&["stats", "--help"][..], "scriber stats --tools --since 2w"),
+        (
+            &["stats", "--help"][..],
+            "scriber stats --tools --canonical --since 2w",
+        ),
         (
             &["sync", "--help"][..],
             "scriber sync --status --deep --json",
@@ -3308,4 +3311,283 @@ fn cost_empty_budget_and_conflicting_stats_flags_are_rejected() {
         err.contains("at most one stats view"),
         "expected conflict message, got:\n{err}"
     );
+}
+
+#[test]
+fn stats_canonical_normalizes_tools_and_emits_median_turn_duration() {
+    let home = fixture_home();
+    let projects = home.path().join(".claude").join("projects");
+    write_session(
+        &projects,
+        "-Users-test-Projects-canon",
+        "sess-canon",
+        &[
+            r#"{"type":"user","sessionId":"sess-canon","timestamp":"2026-12-01T10:00:00Z","message":{"content":"run checks"}}"#,
+            r#"{"type":"assistant","sessionId":"sess-canon","timestamp":"2026-12-01T10:00:02Z","message":{"model":"claude-sonnet-4-5-20250929","stop_reason":"tool_use","content":[{"type":"tool_use","name":"Bash","input":{"command":"ls"}},{"type":"tool_use","name":"exec","input":{"cmd":"pwd"}},{"type":"tool_use","name":"Read","input":{"file_path":"a.rs"}}],"usage":{"input_tokens":1000,"output_tokens":200}}}"#,
+            r#"{"type":"system","subtype":"turn_duration","sessionId":"sess-canon","timestamp":"2026-12-01T10:00:03Z","durationMs":1000}"#,
+            r#"{"type":"system","subtype":"turn_duration","sessionId":"sess-canon","timestamp":"2026-12-01T10:00:05Z","durationMs":3000}"#,
+            r#"{"type":"system","subtype":"turn_duration","sessionId":"sess-canon","timestamp":"2026-12-01T10:00:10Z","durationMs":90000000}"#,
+        ],
+    );
+
+    // Canonical tools groups Bash + exec -> shell (2), Read -> read (1).
+    let tools = run(
+        home.path(),
+        &[
+            "stats",
+            "--tools",
+            "--canonical",
+            "--project",
+            "canon",
+            "--json",
+        ],
+    );
+    assert!(tools.status.success(), "stderr: {}", stderr_of(&tools));
+    let arr = json_of(&tools);
+    let rows = arr.as_array().unwrap();
+    let shell = rows
+        .iter()
+        .find(|r| r["tool"] == "shell")
+        .expect("shell row");
+    assert_eq!(shell["count"].as_i64(), Some(2));
+    let read = rows.iter().find(|r| r["tool"] == "read").expect("read row");
+    assert_eq!(read["count"].as_i64(), Some(1));
+
+    // Summary emits median_turn_duration_ms (unaffected by the 90,000,000ms outlier).
+    let summary = run(home.path(), &["stats", "--canonical", "--json"]);
+    assert!(summary.status.success(), "stderr: {}", stderr_of(&summary));
+    let sum_json = json_of(&summary);
+    let med = sum_json["median_turn_duration_ms"].as_f64().unwrap();
+    assert!(
+        med <= 5000.0,
+        "median turn duration should resist huge outliers, got {med}"
+    );
+}
+
+#[test]
+fn sync_merge_imports_other_index_and_rejects_conflicting_flags() {
+    let home_a = fixture_home();
+    let home_b = TempDir::new().unwrap();
+    let projects_b = home_b.path().join(".claude").join("projects");
+    write_session(
+        &projects_b,
+        "-Users-test-Projects-remote-box",
+        "sess-remote-1",
+        &[
+            r#"{"type":"user","sessionId":"sess-remote-1","timestamp":"2026-12-02T10:00:00Z","message":{"content":"remote workstation secret token"}}"#,
+            r#"{"type":"assistant","sessionId":"sess-remote-1","timestamp":"2026-12-02T10:00:04Z","message":{"model":"claude-sonnet-4-5-20250929","content":[{"type":"text","text":"remote reply"}],"usage":{"input_tokens":500,"output_tokens":100}}}"#,
+        ],
+    );
+    // Build both indexes.
+    assert!(run(home_a.path(), &["sync"]).status.success());
+    assert!(run(home_b.path(), &["sync"]).status.success());
+    let db_b = home_b.path().join(".scriber").join("index.db");
+
+    // Conflicting flags are rejected.
+    let bad = run(
+        home_a.path(),
+        &["sync", "--merge", db_b.to_str().unwrap(), "--rebuild"],
+    );
+    assert!(!bad.status.success());
+
+    // Merge B into A.
+    let merged = run(
+        home_a.path(),
+        &["sync", "--merge", db_b.to_str().unwrap(), "--json"],
+    );
+    assert!(merged.status.success(), "stderr: {}", stderr_of(&merged));
+    let payload = json_of(&merged);
+    assert_eq!(payload["merge"]["inserted"].as_u64(), Some(1));
+
+    // Merged transcript is searchable in A.
+    let search = run(home_a.path(), &["search", "workstation secret", "--json"]);
+    assert!(search.status.success());
+    assert_eq!(json_of(&search).as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn mcp_stdio_server_handles_initialize_list_and_tool_calls() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let home = fixture_home();
+    assert!(run(home.path(), &["sync"]).status.success());
+
+    let mut child = Command::new(BIN)
+        .arg("mcp")
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .env_remove("SCRIBER_DIR")
+        .env_remove("CLAUDEX_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn scriber mcp");
+
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2024-11-05"}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+        )
+        .unwrap();
+        writeln!(stdin, r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list"}}"#).unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{{"name":"scriber_stats","arguments":{{"view":"summary"}}}}}}"#
+        )
+        .unwrap();
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{{"name":"scriber_projects","arguments":{{"limit":5}}}}}}"#
+        )
+        .unwrap();
+    }
+
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let responses: Vec<Value> = stdout
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    // 4 requests with ids (notification produces no response).
+    assert_eq!(responses.len(), 4, "stdout:\n{stdout}");
+    assert_eq!(responses[0]["result"]["serverInfo"]["name"], "scriber");
+    assert!(responses[1]["result"]["tools"].as_array().unwrap().len() >= 6);
+    assert_eq!(responses[2]["result"]["isError"], false);
+    assert_eq!(responses[3]["result"]["isError"], false);
+    let stats_text = responses[2]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    let stats_payload: Value = serde_json::from_str(stats_text).unwrap();
+    assert!(stats_payload["total_sessions"].as_i64().unwrap() >= 2);
+}
+
+#[test]
+fn watch_check_alerts_triggers_once_per_month_and_runs_hook() {
+    let home = fixture_home();
+    // Write a session in the current month so month-to-date spend is > $0.001.
+    let now_ts = chrono::Utc::now().to_rfc3339();
+    let projects = home.path().join(".claude").join("projects");
+    write_session(
+        &projects,
+        "-Users-test-Projects-alert-test",
+        "sess-alert-now",
+        &[
+            &format!(
+                r#"{{"type":"user","sessionId":"sess-alert-now","timestamp":"{now_ts}","message":{{"content":"spend"}}}}"#
+            ),
+            &format!(
+                r#"{{"type":"assistant","sessionId":"sess-alert-now","timestamp":"{now_ts}","message":{{"model":"claude-sonnet-4-5-20250929","content":[{{"type":"text","text":"done"}}],"usage":{{"input_tokens":100000,"output_tokens":10000}}}}}}"#
+            ),
+        ],
+    );
+
+    let marker = home.path().join("alert-fired.txt");
+    let hook = format!(
+        "printf '%s:%s\\n' \"$SCRIBER_ALERT_THRESHOLD_PCT\" \"$SCRIBER_ALERT_MONTH\" >> {}",
+        marker.display()
+    );
+
+    let first = run(
+        home.path(),
+        &[
+            "watch",
+            "--check-alerts",
+            "--budget",
+            "0.01",
+            "--alert-threshold",
+            "50,100",
+            "--alert-cmd",
+            &hook,
+            "--json",
+        ],
+    );
+    assert!(first.status.success(), "stderr: {}", stderr_of(&first));
+    let events1 = json_of(&first);
+    let arr1 = events1.as_array().unwrap();
+    assert_eq!(arr1.len(), 2);
+    assert!(arr1.iter().all(|e| e["newly_triggered"] == true));
+    let log_content = fs::read_to_string(&marker).unwrap();
+    assert_eq!(log_content.lines().count(), 2);
+
+    // Second check in the same month must NOT re-trigger the hook.
+    let second = run(
+        home.path(),
+        &[
+            "watch",
+            "--check-alerts",
+            "--budget",
+            "0.01",
+            "--alert-threshold",
+            "50,100",
+            "--alert-cmd",
+            &hook,
+            "--json",
+        ],
+    );
+    assert!(second.status.success(), "stderr: {}", stderr_of(&second));
+    let events2 = json_of(&second);
+    let arr2 = events2.as_array().unwrap();
+    assert_eq!(arr2.len(), 2);
+    assert!(arr2.iter().all(|e| e["newly_triggered"] == false));
+    assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn config_pricing_overrides_price_custom_models_via_cli() {
+    let home = fixture_home();
+    let projects = home.path().join(".claude").join("projects");
+    write_session(
+        &projects,
+        "-Users-test-Projects-custom-rate",
+        "sess-custom-qwen",
+        &[
+            r#"{"type":"user","sessionId":"sess-custom-qwen","timestamp":"2026-12-03T10:00:00Z","message":{"content":"hi"}}"#,
+            r#"{"type":"assistant","sessionId":"sess-custom-qwen","timestamp":"2026-12-03T10:00:01Z","message":{"model":"my-private-qwen-72b","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":100000,"output_tokens":20000}}}"#,
+        ],
+    );
+    let cfg = home.path().join("custom-pricing.json");
+    fs::write(
+        &cfg,
+        r#"{"pricing_overrides":{"my-private-qwen-*":{"input_per_mtok":2.0,"output_per_mtok":10.0}}}"#,
+    )
+    .unwrap();
+
+    let out = run(
+        home.path(),
+        &[
+            "--config",
+            cfg.to_str().unwrap(),
+            "cost",
+            "--by",
+            "model",
+            "--project",
+            "custom-rate",
+            "--json",
+        ],
+    );
+    assert!(out.status.success(), "stderr: {}", stderr_of(&out));
+    let rows = json_of(&out);
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["model"] == "my-private-qwen-72b")
+        .expect("custom qwen model row");
+    // 100k * $2/M ($0.20) + 20k * $10/M ($0.20) = $0.40
+    let cost = row["cost_usd"].as_f64().unwrap();
+    assert!((cost - 0.40).abs() < 1e-6, "expected $0.40, got {cost}");
 }

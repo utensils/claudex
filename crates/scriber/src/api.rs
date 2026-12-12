@@ -5,18 +5,20 @@
 //! library usage small: configure providers, keep the index fresh, and ask for
 //! typed reports.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
 use crate::filter::{ProviderKind, QueryFilter, ResolvedFilter};
 use crate::index::{
-    ActivityData, CostSummary, FileModRow, IndexStore, IndexedSession, ModelUsageRow, PrLinkRow,
-    ProjectSummaryRow, ProviderCostRow, ProviderStatusRow, RetentionStats, SearchFtsOptions,
-    SearchHit, SessionCostRow, SessionDetail, SessionToolRow, SummaryData, TimelineRow, ToolRow,
-    TurnStatsRow,
+    ActivityData, CostSummary, FileModRow, IndexStore, IndexedSession, MergeReport, ModelUsageRow,
+    PrLinkRow, ProjectSummaryRow, ProviderCostRow, ProviderStatusRow, RetentionStats,
+    SearchFtsOptions, SearchHit, SearchIter, SessionCostRow, SessionDetail, SessionIter,
+    SessionToolRow, SummaryData, TimelineRow, ToolRow, TurnStatsRow,
 };
 use crate::providers::Provider as ProviderImpl;
+use crate::types::ModelPricing;
 
 pub use crate::filter::{ProviderKind as Provider, QueryFilter as Filter};
 
@@ -31,6 +33,9 @@ pub struct ScriberConfig {
     /// Providers to consider. Empty means every provider with an existing data
     /// root, matching CLI behavior.
     pub providers: Vec<ProviderKind>,
+    /// Optional custom per-million-token model rate overrides keyed by exact
+    /// model id or wildcard pattern (e.g. `"qwen-*"`, `"my-bedrock/*"`).
+    pub pricing_overrides: BTreeMap<String, ModelPricing>,
 }
 
 /// Reusable scriber client.
@@ -46,6 +51,12 @@ impl Scriber {
     }
 
     pub fn with_config(config: ScriberConfig) -> Result<Self> {
+        let mut merged_overrides = crate::config::source_config()
+            .map(|c| c.pricing_overrides)
+            .unwrap_or_default();
+        merged_overrides.extend(config.pricing_overrides.clone());
+        crate::types::validate_pricing_overrides(&merged_overrides)?;
+        crate::types::set_pricing_overrides(&merged_overrides);
         let index = match config.state_dir {
             Some(dir) => IndexStore::open_at(&dir.join("index.db"))?,
             None => IndexStore::open()?,
@@ -64,6 +75,10 @@ impl Scriber {
         config: ScriberConfig,
         sources: &crate::config::SourceConfig,
     ) -> Result<Self> {
+        let mut merged_overrides = sources.pricing_overrides.clone();
+        merged_overrides.extend(config.pricing_overrides.clone());
+        crate::types::validate_pricing_overrides(&merged_overrides)?;
+        crate::types::set_pricing_overrides(&merged_overrides);
         let index = match config.state_dir {
             Some(dir) => IndexStore::open_at(&dir.join("index.db"))?,
             None => IndexStore::open()?,
@@ -107,6 +122,42 @@ impl Scriber {
 
     pub fn force_rebuild(&mut self) -> Result<usize> {
         self.index.force_rebuild(&self.providers)
+    }
+
+    /// Merge sessions and compressed messages from another scriber/claudex
+    /// SQLite index (opened read-only) into this index.
+    pub fn merge_index(&mut self, source_db: &Path) -> Result<MergeReport> {
+        self.index.merge_from(source_db)
+    }
+
+    /// Lazily stream sessions in keyset-paginated batches (`O(batch_size)` memory).
+    pub fn sessions_iter(
+        &mut self,
+        project: Option<&str>,
+        file: Option<&str>,
+        filter: QueryFilter,
+        limit: Option<usize>,
+    ) -> Result<SessionIter<'_>> {
+        let filter = self.prepare(filter)?;
+        Ok(self
+            .index
+            .query_sessions_iter(project, file, &filter, limit))
+    }
+
+    /// Lazily stream full-text search hits in paginated batches (`O(batch_size)` memory).
+    pub fn search_iter(
+        &mut self,
+        query: &str,
+        project: Option<&str>,
+        filter: QueryFilter,
+        role: Option<&str>,
+        context: usize,
+        limit: Option<usize>,
+    ) -> Result<SearchIter<'_>> {
+        let filter = self.prepare(filter)?;
+        Ok(self
+            .index
+            .search_fts_iter(query, project, &filter, role, context, limit))
     }
 
     pub fn summary(&mut self, filter: QueryFilter) -> Result<SummaryData> {

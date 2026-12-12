@@ -4,7 +4,6 @@ use chrono::DateTime;
 use crate::cli::ResolvedFilter;
 use crate::ui;
 use scriber::providers::enabled_default;
-use scriber::store::short_name;
 
 pub fn run(
     project: Option<&str>,
@@ -60,7 +59,7 @@ pub fn run(
             .map(|d| d.format("%Y-%m-%d").to_string())
             .unwrap_or_else(|| "-".to_string());
         table.add_row([
-            ui::cell_project(&short_name(&r.file_path)),
+            ui::cell_project(&ui::display_project(&r.file_path)),
             ui::cell_count(r.modification_count as u64),
             ui::cell_count(r.distinct_session_count as u64),
             ui::cell_dim(&last_touched),

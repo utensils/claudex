@@ -12,7 +12,7 @@ use scriber::parser::SessionStats;
 use scriber::parser::parse_session;
 use scriber::plan::Plan;
 use scriber::providers::enabled_default;
-use scriber::store::{SessionStore, decode_project_name, display_project_name, short_name};
+use scriber::store::{SessionStore, decode_project_name, display_project_name};
 use scriber::types::{ModelPricing, TokenUsage};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
@@ -310,7 +310,7 @@ fn run_indexed(
                 .unwrap_or_else(|| "-".to_string());
             let model = display_models(&r.models);
             let mut cells = vec![
-                ui::cell_project(&short_name(&r.project)),
+                ui::cell_project(&ui::display_project(&r.project)),
                 ui::cell_dim(&sid),
                 ui::cell_dim(&date),
                 ui::cell_model(&model),
@@ -393,7 +393,7 @@ fn run_indexed(
             r.models.join("/")
         };
         table.add_row([
-            ui::cell_project(&short_name(&r.project)),
+            ui::cell_project(&ui::display_project(&r.project)),
             ui::cell_count(r.session_count as u64),
             ui::cell_count(r.input_tokens as u64),
             ui::cell_count(r.output_tokens as u64),
@@ -564,7 +564,7 @@ fn run_by_project(
             r.models.join("/")
         };
         table.add_row([
-            ui::cell_project(&short_name(&r.project)),
+            ui::cell_project(&ui::display_project(&r.project)),
             ui::cell_count(r.session_count as u64),
             ui::cell_count(r.usage.input_tokens),
             ui::cell_count(r.usage.output_tokens),
@@ -679,7 +679,7 @@ fn run_per_session(
             .unwrap_or_else(|| "-".to_string());
         let model = display_models(&stats.model_names());
         table.add_row([
-            ui::cell_project(&short_name(project)),
+            ui::cell_project(&ui::display_project(project)),
             ui::cell_dim(&sid),
             ui::cell_dim(&date),
             ui::cell_model(&model),

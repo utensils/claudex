@@ -198,6 +198,9 @@ enum Commands {
         /// Break down --tools per session instead of aggregating
         #[arg(long)]
         per_session: bool,
+        /// Normalize harness-specific tool names and stop reasons into canonical families
+        #[arg(long)]
+        canonical: bool,
         /// Substring filter on modified file paths (used with --files)
         #[arg(long)]
         path: Option<String>,
@@ -249,6 +252,9 @@ enum Commands {
         /// Delete retained off-disk sessions older than this many days
         #[arg(long, value_name = "DAYS")]
         prune: Option<u64>,
+        /// Merge sessions and compressed messages from another scriber/claudex index.db (read-only)
+        #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
+        merge: Option<std::path::PathBuf>,
         /// Run SQLite VACUUM after index maintenance
         #[arg(long)]
         vacuum: bool,
@@ -258,7 +264,10 @@ enum Commands {
         #[command(flatten)]
         filter: FilterArgs,
     },
-    /// Tail Claude Code's debug log in real time with formatted output
+    /// Run a read-only stdio MCP server exposing scriber tools to coding agents
+    #[command(after_long_help = cli_help::MCP_HELP)]
+    Mcp,
+    /// Tail Claude Code's debug log in real time and optionally watch monthly budget alerts
     #[command(after_long_help = cli_help::WATCH_HELP)]
     Watch {
         /// Disable formatting, show raw output
@@ -267,6 +276,27 @@ enum Commands {
         /// Tail this file instead of ~/.scriber/debug/latest.log
         #[arg(long, value_hint = ValueHint::FilePath)]
         follow: Option<String>,
+        /// Monthly budget in USD for spend threshold alerts (defaults to config.json monthly_budget_usd)
+        #[arg(long, value_name = "USD")]
+        budget: Option<f64>,
+        /// Budget percentage threshold(s) to alert on (repeatable or comma-separated, e.g. 75,90,100)
+        #[arg(long = "alert-threshold", value_delimiter = ',', value_name = "PCT")]
+        alert_thresholds: Vec<f64>,
+        /// Shell command to run when a budget threshold is crossed (SCRIBER_ALERT_* env vars set)
+        #[arg(long, value_name = "CMD")]
+        alert_cmd: Option<String>,
+        /// Send native desktop notifications when a budget threshold is crossed
+        #[arg(long)]
+        notify: bool,
+        /// Evaluate monthly budget alerts once and exit (ideal for cron/CI)
+        #[arg(long)]
+        check_alerts: bool,
+        /// Seconds between background budget checks while tailing (default: 300)
+        #[arg(long, default_value = "300", value_name = "SECS")]
+        alert_interval: u64,
+        /// Emit --check-alerts output as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Generate or install the scriber agent skill for coding harnesses
     #[command(after_long_help = cli_help::SKILLS_EXAMPLES)]
@@ -491,6 +521,7 @@ fn main() {
             weekly,
             activity,
             per_session,
+            canonical,
             path,
             plan,
             limit,
@@ -508,6 +539,7 @@ fn main() {
                 weekly,
                 activity,
                 per_session,
+                canonical,
                 path: path.as_deref(),
                 plan,
                 limit,
@@ -531,6 +563,7 @@ fn main() {
             status,
             deep,
             prune,
+            merge,
             vacuum,
             json,
             filter,
@@ -540,12 +573,34 @@ fn main() {
                 status,
                 deep,
                 prune_days: prune,
+                merge: merge.as_deref(),
                 vacuum,
                 json,
                 filter: &f,
             })
         }),
-        Some(Commands::Watch { raw, follow }) => commands::watch::run(raw, follow.as_deref()),
+        Some(Commands::Mcp) => commands::mcp::run(),
+        Some(Commands::Watch {
+            raw,
+            follow,
+            budget,
+            alert_thresholds,
+            alert_cmd,
+            notify,
+            check_alerts,
+            alert_interval,
+            json,
+        }) => commands::watch::run(commands::watch::WatchOptions {
+            raw,
+            follow: follow.as_deref(),
+            budget,
+            alert_thresholds,
+            alert_cmd: alert_cmd.as_deref(),
+            notify,
+            check_alerts,
+            alert_interval_secs: alert_interval,
+            json,
+        }),
         Some(Commands::Skills { command }) => skill::execute(command, &Cli::command()),
         Some(Commands::Completions { shell }) => generate_completions(shell.as_str()),
         Some(Commands::Update {

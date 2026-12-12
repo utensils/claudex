@@ -5,7 +5,6 @@ use crate::cli::ResolvedFilter;
 use crate::commands::sessions::format_duration;
 use crate::ui;
 use scriber::providers::enabled_default;
-use scriber::store::short_name;
 
 pub fn run(limit: usize, json: bool, filter: &ResolvedFilter) -> Result<()> {
     let providers = enabled_default()?;
@@ -100,7 +99,7 @@ fn print_sessions(rows: &[scriber::index::IndexedSession]) {
             .unwrap_or_else(|| "-".to_string());
         table.add_row([
             ui::cell_provider(&s.provider),
-            ui::cell_project(&short_name(&s.project_name)),
+            ui::cell_project(&ui::display_project(&s.project_name)),
             ui::cell_dim(s.session_id.as_deref().unwrap_or("-")),
             ui::cell_dim(&when),
             ui::cell_model(s.model.as_deref().unwrap_or("-")),
@@ -137,7 +136,7 @@ fn print_files(rows: &[scriber::index::FileModRow]) {
     ui::right_align(&mut table, &[1, 2]);
     for f in rows {
         table.add_row([
-            ui::cell_project(&short_name(&f.file_path)),
+            ui::cell_project(&ui::display_project(&f.file_path)),
             ui::cell_count(f.modification_count as u64),
             ui::cell_count(f.distinct_session_count as u64),
         ]);
@@ -155,7 +154,7 @@ fn print_slow(rows: &[scriber::index::TurnStatsRow]) {
     ui::right_align(&mut table, &[1, 2, 3]);
     for t in rows {
         table.add_row([
-            ui::cell_project(&short_name(&t.project)),
+            ui::cell_project(&ui::display_project(&t.project)),
             ui::cell_count(t.turn_count as u64),
             ui::cell_plain(format_duration(t.avg_duration_ms.round() as u64)),
             ui::cell_plain(format_duration(t.p95_duration_ms.round() as u64)),

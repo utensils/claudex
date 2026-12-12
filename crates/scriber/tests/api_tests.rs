@@ -156,6 +156,7 @@ fn api_configured_providers_scope_default_filters() {
         let mut codex_only = Scriber::with_config(ScriberConfig {
             state_dir: Some(state.path().to_path_buf()),
             providers: vec![Provider::Codex],
+            ..Default::default()
         })?;
 
         let summary = codex_only.summary(Filter::default())?;
@@ -253,6 +254,7 @@ fn api_report_methods_return_typed_results() {
         let mut cx = Scriber::with_config(ScriberConfig {
             state_dir: Some(state.path().to_path_buf()),
             providers: vec![Provider::Claude],
+            ..Default::default()
         })?;
 
         assert_eq!(cx.force_rebuild()?, 1);

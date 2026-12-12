@@ -9,21 +9,59 @@ use crate::ui;
 use scriber::parser::parse_session;
 use scriber::plan::Plan;
 use scriber::providers::enabled_default;
+use scriber::stats::{canonical_stop_reason, canonical_tool_name};
 use scriber::store::{SessionStore, decode_project_name, display_project_name};
 use scriber::time_utils::local_day_start_ms;
 use scriber::types::{ModelPricing, TokenUsage};
 
-pub fn run(json: bool, no_index: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
+pub fn run(
+    json: bool,
+    no_index: bool,
+    canonical: bool,
+    plan: Plan,
+    filter: &ResolvedFilter,
+) -> Result<()> {
     if no_index {
-        return run_from_files(json, plan, filter);
+        return run_from_files(json, canonical, plan, filter);
     }
-    run_indexed(json, plan, filter)
+    run_indexed(json, canonical, plan, filter)
 }
 
-fn run_indexed(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
+fn run_indexed(json: bool, canonical: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
     let providers = enabled_default()?;
     let idx = open_fresh_index(&providers)?;
-    let data = idx.query_summary(filter)?;
+    let mut data = idx.query_summary(filter)?;
+    if canonical {
+        let all_tools = idx.query_all_tools_aggregate(None, filter)?;
+        let mut grouped: HashMap<&'static str, i64> = HashMap::new();
+        for row in all_tools {
+            *grouped
+                .entry(canonical_tool_name(&row.tool_name))
+                .or_insert(0) += row.count;
+        }
+        let mut top_tools: Vec<(String, i64)> = grouped
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        top_tools.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        top_tools.truncate(5);
+        data.top_tools = top_tools;
+
+        let all_stops = idx.query_stop_reasons_aggregate(filter)?;
+        let mut grouped_stops: HashMap<&'static str, i64> = HashMap::new();
+        for (reason, count) in all_stops {
+            *grouped_stops
+                .entry(canonical_stop_reason(&reason))
+                .or_insert(0) += count;
+        }
+        let mut top_stops: Vec<(String, i64)> = grouped_stops
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        top_stops.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        top_stops.truncate(5);
+        data.top_stop_reasons = top_stops;
+    }
 
     if json {
         let mut out = serde_json::json!({
@@ -38,6 +76,7 @@ fn run_indexed(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
                             + data.total_cache_creation + data.total_cache_read,
             "thinking_block_count": data.thinking_block_count,
             "avg_turn_duration_ms": data.avg_turn_duration_ms,
+            "median_turn_duration_ms": data.median_turn_duration_ms,
             "pr_count": data.pr_count,
             "files_modified_count": data.files_modified_count,
             "top_projects": data.top_projects.iter()
@@ -174,12 +213,12 @@ fn run_indexed(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
             ui::fmt_count(data.thinking_block_count as u64)
         );
     }
-    if let Some(avg) = data.avg_turn_duration_ms {
-        let secs = avg / 1000.0;
+    if let Some(med) = data.median_turn_duration_ms.or(data.avg_turn_duration_ms) {
+        let secs = med / 1000.0;
         if secs < 60.0 {
-            println!("  Avg turn duration:  {secs:.1}s");
+            println!("  Median turn (p50):  {secs:.1}s");
         } else {
-            println!("  Avg turn duration:  {:.1}m", secs / 60.0);
+            println!("  Median turn (p50):  {:.1}m", secs / 60.0);
         }
     }
     if data.pr_count > 0 {
@@ -216,7 +255,7 @@ fn run_indexed(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
     Ok(())
 }
 
-fn run_from_files(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
+fn run_from_files(json: bool, canonical: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()> {
     filter.ensure_no_index_supported()?;
 
     let store = SessionStore::new()?;
@@ -240,6 +279,7 @@ fn run_from_files(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()>
     let mut thinking_block_count = 0u64;
     let mut total_turn_duration_ms = 0u64;
     let mut total_turn_count = 0u64;
+    let mut all_turn_durations: Vec<i64> = Vec::new();
     let mut pr_urls = std::collections::BTreeSet::new();
     let mut files_modified = std::collections::BTreeSet::new();
     let mut model_distribution: HashMap<String, (u64, f64)> = HashMap::new();
@@ -273,6 +313,7 @@ fn run_from_files(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()>
             .map(|(dur, _)| *dur)
             .sum::<u64>();
         total_turn_count += stats.turn_durations.len() as u64;
+        all_turn_durations.extend(stats.turn_durations.iter().map(|(dur, _)| *dur as i64));
 
         if let Some(dt) = stats.first_timestamp {
             let active_dt = stats.last_timestamp.unwrap_or(dt);
@@ -304,10 +345,20 @@ fn run_from_files(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()>
         *project_counts.entry(proj).or_insert(0) += 1;
 
         for name in &stats.tool_names {
-            *tool_counts.entry(name.clone()).or_insert(0) += 1;
+            let key = if canonical {
+                canonical_tool_name(name).to_string()
+            } else {
+                name.clone()
+            };
+            *tool_counts.entry(key).or_insert(0) += 1;
         }
         for (reason, count) in &stats.stop_reason_counts {
-            *stop_reason_counts.entry(reason.clone()).or_insert(0) += *count;
+            let key = if canonical {
+                canonical_stop_reason(reason).to_string()
+            } else {
+                reason.clone()
+            };
+            *stop_reason_counts.entry(key).or_insert(0) += *count;
         }
         for (_, url, _, _) in &stats.pr_links {
             if !url.is_empty() {
@@ -363,6 +414,17 @@ fn run_from_files(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()>
     } else {
         Some(total_turn_duration_ms as f64 / total_turn_count as f64)
     };
+    let median_turn_duration_ms = if all_turn_durations.is_empty() {
+        None
+    } else {
+        all_turn_durations.sort_unstable();
+        let n = all_turn_durations.len();
+        if n.is_multiple_of(2) {
+            Some((all_turn_durations[n / 2 - 1] as f64 + all_turn_durations[n / 2] as f64) / 2.0)
+        } else {
+            Some(all_turn_durations[n / 2] as f64)
+        }
+    };
 
     if json {
         let mut out = serde_json::json!({
@@ -376,6 +438,7 @@ fn run_from_files(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()>
             "total_tokens": total_usage.total_tokens(),
             "thinking_block_count": thinking_block_count,
             "avg_turn_duration_ms": avg_turn_duration_ms,
+            "median_turn_duration_ms": median_turn_duration_ms,
             "pr_count": pr_urls.len(),
             "files_modified_count": files_modified.len(),
             "top_projects": top_projects.iter().map(|(p, c)| serde_json::json!({"project": p, "sessions": c})).collect::<Vec<_>>(),
@@ -486,12 +549,12 @@ fn run_from_files(json: bool, plan: Plan, filter: &ResolvedFilter) -> Result<()>
             ui::fmt_count(thinking_block_count)
         );
     }
-    if let Some(avg) = avg_turn_duration_ms {
-        let secs = avg / 1000.0;
+    if let Some(med) = median_turn_duration_ms.or(avg_turn_duration_ms) {
+        let secs = med / 1000.0;
         if secs < 60.0 {
-            println!("  Avg turn duration:  {secs:.1}s");
+            println!("  Median turn (p50):  {secs:.1}s");
         } else {
-            println!("  Avg turn duration:  {:.1}m", secs / 60.0);
+            println!("  Median turn (p50):  {:.1}m", secs / 60.0);
         }
     }
     if !pr_urls.is_empty() {

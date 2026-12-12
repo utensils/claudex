@@ -8,7 +8,6 @@ use crate::cli::ResolvedFilter;
 use crate::commands::open_fresh_index;
 use crate::ui;
 use scriber::providers::enabled_default;
-use scriber::store::short_name;
 
 pub fn run(
     project: Option<&str>,
@@ -100,7 +99,7 @@ pub fn run(
         };
 
         table.add_row([
-            ui::cell_project(&short_name(&r.project)),
+            ui::cell_project(&ui::display_project(&r.project)),
             ui::cell_dim(&wt_label),
             ui::cell_count(r.session_count as u64),
             ui::cell_plain(r.providers.join(", ")),
@@ -126,7 +125,7 @@ pub fn run(
                     .and_then(DateTime::from_timestamp_millis)
                     .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
                     .unwrap_or_else(|| "-".to_string());
-                let label = format!("  {branch} {}", short_name(&wt.worktree));
+                let label = format!("  {branch} {}", ui::display_project(&wt.worktree));
                 table.add_row([
                     ui::cell_dim(&label),
                     ui::cell_dim(""),

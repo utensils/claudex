@@ -22,6 +22,7 @@ scriber stats [OPTIONS]
 
 - `-p, --project <SUBSTR>` — filter by project
 - `--per-session` — per-session breakdown for `--tools`
+- `--canonical` — normalize harness-specific tool names (`Bash`/`exec`/`run_command` → `shell`, `Read`/`read_file` → `read`, etc.) and stop reasons (`toolUse`/`tool_use`, `stop_sequence`/`end_turn`) into canonical cross-harness families (works with summary and `--tools`)
 - `--path <SUBSTR>` — file path substring filter for `--files`
 - `--plan <SPEC>` — subscription plan for default summary (`api` or `flat-monthly:USD`)
 - `-l, --limit <N>` — maximum rows to show (default: `20`)
@@ -33,8 +34,9 @@ scriber stats [OPTIONS]
 
 ```bash
 scriber stats
+scriber stats --canonical
 scriber stats --plan flat-monthly:250
-scriber stats --tools --since 2w
+scriber stats --tools --canonical --since 2w
 scriber stats --files --path src/ --project scriber
 scriber stats --prs --since 30d --json
 scriber stats --timeline --weekly --limit 12

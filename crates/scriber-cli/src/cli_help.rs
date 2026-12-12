@@ -69,8 +69,9 @@ Views (default: overall summary):
 
 Examples:
   scriber stats
+  scriber stats --canonical
   scriber stats --plan flat-monthly:250
-  scriber stats --tools --since 2w
+  scriber stats --tools --canonical --since 2w
   scriber stats --files --path src/ --project scriber
   scriber stats --prs --since 30d --json
   scriber stats --timeline --weekly --limit 12
@@ -91,8 +92,22 @@ Examples:
   scriber sync
   scriber sync --status
   scriber sync --status --deep --json
+  scriber sync --merge /path/to/other-machine/index.db
   scriber sync --prune 180 --vacuum
   scriber sync --rebuild";
+
+pub const MCP_HELP: &str = "\
+Starts a read-only Model Context Protocol (MCP) server over stdio JSON-RPC 2.0.
+Exposes structured tools (`scriber_search`, `scriber_show`, `scriber_projects`,
+`scriber_sessions`, `scriber_cost`, `scriber_stats`) so coding harnesses can
+query local cross-agent session history directly.
+
+Example Claude Code / Cursor MCP config:
+  {
+    \"mcpServers\": {
+      \"scriber\": { \"command\": \"scriber\", \"args\": [\"mcp\"] }
+    }
+  }";
 
 pub const WATCH_HELP: &str = "\
 By default watches ~/.scriber/debug/latest.log. Claude Code does not
@@ -101,13 +116,16 @@ write to that path on its own. Point Claude Code there per invocation:
   claude --debug-file ~/.scriber/debug/latest.log
 
 Each new `claude` invocation truncates the file; watch detects this
-and prints a new-session separator. The directory is created on first
-run, so you can start `scriber watch` before launching claude.
+and prints a new-session separator. Optional budget alerting checks
+current-month spend against thresholds (default 75%, 90%, 100%) and
+fires each threshold at most once per calendar month.
 
 Examples:
   scriber watch
   scriber watch --follow /tmp/my-claude.log
-  scriber watch --raw";
+  scriber watch --budget 250 --notify
+  scriber watch --check-alerts --budget 250 --alert-cmd 'echo \"$SCRIBER_ALERT_USED_PCT%\"'
+  scriber watch --check-alerts --json";
 
 pub const UPDATE_HELP: &str = "\
 Upgrade scriber in place when installed by install.sh. For other install
@@ -172,6 +190,7 @@ pub fn examples_for_bin(bin: &str) -> Option<&'static str> {
         "stats" => Some(STATS_EXAMPLES),
         "export" => Some(EXPORT_EXAMPLES),
         "sync" => Some(SYNC_EXAMPLES),
+        "mcp" => Some(MCP_HELP),
         "watch" => Some(WATCH_HELP),
         "update" => Some(UPDATE_HELP),
         "completions" => Some(COMPLETIONS_HELP),

@@ -1,6 +1,6 @@
 # Index schema
 
-The SQLite index at `~/.scriber/index.db`. **Schema version: 8.**
+The SQLite index at `~/.scriber/index.db`. **Schema version: 10.**
 
 ::: warning Not a stable surface
 Table and column names may change between releases. Use `scriber <cmd> --json`

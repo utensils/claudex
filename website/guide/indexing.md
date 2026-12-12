@@ -7,7 +7,7 @@ directly — it's an implementation detail — but a few things are worth knowin
 
 ```
 ~/.scriber/
-├── index.db          # SQLite, schema_version = 8
+├── index.db          # SQLite, schema_version = 10
 └── debug/            # only when you use `scriber watch`
     └── latest.log
 ```

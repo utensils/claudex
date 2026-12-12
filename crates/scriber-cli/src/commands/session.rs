@@ -14,7 +14,7 @@ use scriber::parser::{ModelSessionStats, SessionStats, parse_session};
 use scriber::providers::enabled_default;
 use scriber::stats::{format_duration, percentile_sorted};
 use scriber::store::{
-    SessionStore, decode_project_name, display_project_name, find_matching_sessions, short_name,
+    SessionStore, decode_project_name, display_project_name, find_matching_sessions,
     subagent_transcripts_for,
 };
 use scriber::types::ModelPricing;
@@ -342,7 +342,7 @@ fn resolve_one_session(
                 preview.push(format!(
                     "{}  {}",
                     short_session_id(Some(&sid)),
-                    short_name(&display_project_name(&decode_project_name(project_raw))),
+                    ui::display_project(&display_project_name(&decode_project_name(project_raw))),
                 ));
             }
             bail!(
@@ -375,7 +375,7 @@ fn resolve_indexed_session(
                     "{}  {}  {}",
                     short_session_id(row.session_id.as_deref()),
                     row.provider,
-                    short_name(&row.project_name),
+                    ui::display_project(&row.project_name),
                 ));
             }
             bail!(
