@@ -237,6 +237,62 @@ fn codex_enumerate_flags_archived_and_parse_reads_cwd_tokens_tools() {
 }
 
 #[test]
+fn codex_token_usage_record_fallback_and_no_double_counting() {
+    let tmp = TempDir::new().unwrap();
+    let codex = tmp.path().join(".codex");
+
+    // 1. Rollout with only `token_usage_record` (no `turn_context` and no
+    //    `event_msg`/`token_count`): recovers both model and summed usage.
+    write_lines(
+        &codex.join("sessions/2026/12/12/rollout-2026-12-12T10-00-00-usage-only.jsonl"),
+        &[
+            r#"{"timestamp":"2026-12-12T10:00:00Z","type":"session_meta","payload":{"id":"usage-only","cwd":"/repo"}}"#,
+            r#"{"timestamp":"2026-12-12T10:00:01Z","type":"token_usage_record","payload":{"model":"gpt-6.3-astra","usage":{"input_tokens":1000,"cached_input_tokens":200,"cache_write_input_tokens":50,"output_tokens":20}}}"#,
+            r#"{"timestamp":"2026-12-12T10:00:02Z","type":"token_usage_record","payload":{"model":"gpt-6.3-astra","usage":{"input_tokens":500,"cached_input_tokens":100,"cache_write_input_tokens":0,"output_tokens":10}}}"#,
+        ],
+    );
+
+    // 2. Multi-turn rollout emitting both `token_usage_record` and
+    //    `event_msg`/`token_count` per turn: never double-counts tokens.
+    write_lines(
+        &codex.join("sessions/2026/12/12/rollout-2026-12-12T11-00-00-both-events.jsonl"),
+        &[
+            r#"{"timestamp":"2026-12-12T11:00:00Z","type":"session_meta","payload":{"id":"both-events","cwd":"/repo"}}"#,
+            r#"{"timestamp":"2026-12-12T11:00:01Z","type":"turn_context","payload":{"model":"gpt-6.3-astra"}}"#,
+            r#"{"timestamp":"2026-12-12T11:00:02Z","type":"token_usage_record","payload":{"model":"gpt-6.3-astra","usage":{"input_tokens":1000,"cached_input_tokens":400,"cache_write_input_tokens":0,"output_tokens":30}}}"#,
+            r#"{"timestamp":"2026-12-12T11:00:02Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":400,"cache_write_input_tokens":0,"output_tokens":30},"last_token_usage":{"input_tokens":1000,"cached_input_tokens":400,"cache_write_input_tokens":0,"output_tokens":30}}}}"#,
+            r#"{"timestamp":"2026-12-12T11:00:03Z","type":"token_usage_record","payload":{"model":"gpt-6.3-astra","usage":{"input_tokens":2000,"cached_input_tokens":1200,"cache_write_input_tokens":100,"output_tokens":70}}}"#,
+            r#"{"timestamp":"2026-12-12T11:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":3000,"cached_input_tokens":1600,"cache_write_input_tokens":100,"output_tokens":100},"last_token_usage":{"input_tokens":2000,"cached_input_tokens":1200,"cache_write_input_tokens":100,"output_tokens":70}}}}"#,
+        ],
+    );
+
+    let provider = CodexProvider::at(codex);
+    let files = provider.enumerate().unwrap();
+    let usage_only = files
+        .iter()
+        .find(|f| f.path.to_string_lossy().contains("usage-only"))
+        .unwrap();
+    let both = files
+        .iter()
+        .find(|f| f.path.to_string_lossy().contains("both-events"))
+        .unwrap();
+
+    let rec_only = provider.parse(usage_only).unwrap();
+    assert_eq!(rec_only.model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(rec_only.usage.input_tokens, 1150);
+    assert_eq!(rec_only.usage.cache_read_tokens, 300);
+    assert_eq!(rec_only.usage.cache_creation_tokens, 50);
+    assert_eq!(rec_only.usage.output_tokens, 30);
+
+    let rec_both = provider.parse(both).unwrap();
+    assert_eq!(rec_both.model.as_deref(), Some("gpt-6.3-astra"));
+    assert_eq!(rec_both.usage.input_tokens, 1300);
+    assert_eq!(rec_both.usage.cache_read_tokens, 1600);
+    assert_eq!(rec_both.usage.cache_creation_tokens, 100);
+    assert_eq!(rec_both.usage.output_tokens, 100);
+}
+
+#[test]
 fn codex_parse_records_fork_parent_and_structured_source() {
     let tmp = TempDir::new().unwrap();
     let codex = tmp.path().join(".codex");

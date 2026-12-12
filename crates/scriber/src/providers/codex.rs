@@ -138,6 +138,10 @@ struct CodexTokenTracker {
     last_cumulative: Option<CodexTokens>,
     last_delta: Option<CodexTokens>,
     had_cumulative_only_before_delta: bool,
+    /// Separate fallback from `token_usage_record` events, used only when no
+    /// `event_msg`/`token_count` event is present in the rollout. Never merged
+    /// with `delta`/`cumulative` because Codex emits both events per turn.
+    record_fallback: Option<CodexTokens>,
 }
 
 impl CodexTokenTracker {
@@ -179,8 +183,18 @@ impl CodexTokenTracker {
         }
     }
 
+    fn observe_usage_record(&mut self, payload: &Value) {
+        if let Some(tokens) = codex_tokens(&payload["usage"]) {
+            if let Some(acc) = &mut self.record_fallback {
+                acc.add(&tokens);
+            } else {
+                self.record_fallback = Some(tokens);
+            }
+        }
+    }
+
     fn into_usage(self) -> Option<CodexTokens> {
-        self.delta.or(self.cumulative)
+        self.delta.or(self.cumulative).or(self.record_fallback)
     }
 }
 
@@ -245,6 +259,20 @@ fn parse_codex_session(path: &Path) -> Result<ProviderRecord> {
                     entry.model = Some(m.to_string());
                 }
                 set_if_present(&mut cwd, record["payload"]["cwd"].as_str());
+            }
+            Some("token_usage_record") => {
+                if entry.model.is_none()
+                    && let Some(m) = record["payload"]["model"].as_str()
+                    && !m.is_empty()
+                {
+                    entry.model = Some(m.to_string());
+                }
+                // Codex v0.177+ emits `token_usage_record` right before the
+                // legacy `event_msg`/`token_count` for the same turn. Record it
+                // in a separate fallback slot so we never double-count when
+                // `token_count` is present, while still recovering usage if a
+                // rollout lacks `token_count`.
+                tokens.observe_usage_record(&record["payload"]);
             }
             Some("response_item") | Some("event_msg") => {
                 handle_payload(
