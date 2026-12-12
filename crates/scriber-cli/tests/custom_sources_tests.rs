@@ -31,6 +31,14 @@ fn command(home: &Path) -> Command {
         "PI_PROFILE",
         "OPENCLAW_STATE_DIR",
         "OPENCLAW_TRAJECTORY_DIR",
+        "SCRIBER_ANTIGRAVITY_DIR",
+        "SCRIBER_CURSOR_DIR",
+        "GOOSE_PATH_ROOT",
+        "SCRIBER_ZED_DIR",
+        "SCRIBER_DROID_DIR",
+        "SCRIBER_KIRO_DIR",
+        "VIBE_HOME",
+        "SCRIBER_OPENHANDS_DIR",
     ] {
         command.env_remove(key);
     }

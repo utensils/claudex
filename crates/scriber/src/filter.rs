@@ -23,6 +23,17 @@ pub enum ProviderKind {
     OpenCode,
     Cline,
     Roo,
+    Antigravity,
+    Cursor,
+    Goose,
+    Zed,
+    Kilo,
+    Droid,
+    Kiro,
+    Vibe,
+    Crush,
+    #[serde(rename = "openhands")]
+    OpenHands,
 }
 
 impl ProviderKind {
@@ -38,6 +49,16 @@ impl ProviderKind {
         Self::OpenCode,
         Self::Cline,
         Self::Roo,
+        Self::Antigravity,
+        Self::Cursor,
+        Self::Goose,
+        Self::Zed,
+        Self::Kilo,
+        Self::Droid,
+        Self::Kiro,
+        Self::Vibe,
+        Self::Crush,
+        Self::OpenHands,
     ];
     pub fn id(self) -> &'static str {
         match self {
@@ -52,6 +73,16 @@ impl ProviderKind {
             ProviderKind::OpenCode => "opencode",
             ProviderKind::Cline => "cline",
             ProviderKind::Roo => "roo",
+            ProviderKind::Antigravity => "antigravity",
+            ProviderKind::Cursor => "cursor",
+            ProviderKind::Goose => "goose",
+            ProviderKind::Zed => "zed",
+            ProviderKind::Kilo => "kilo",
+            ProviderKind::Droid => "droid",
+            ProviderKind::Kiro => "kiro",
+            ProviderKind::Vibe => "vibe",
+            ProviderKind::Crush => "crush",
+            ProviderKind::OpenHands => "openhands",
         }
     }
 }

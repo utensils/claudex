@@ -23,13 +23,15 @@ pub fn run(
         anyhow::bail!("unknown format {:?}; expected markdown or json", format);
     }
 
-    let indexed = resolve_indexed(selector, project_filter).unwrap_or_default();
-    if !indexed.is_empty() {
+    let indexed = resolve_indexed(selector, project_filter).ok();
+    if let Some((idx, rows)) = indexed
+        && !rows.is_empty()
+    {
         let mut buf = Vec::new();
         if format == "json" {
             let mut payload = Vec::new();
-            for row in &indexed {
-                payload.push(build_indexed_json_value(row)?);
+            for row in &rows {
+                payload.push(build_indexed_json_value(&idx, row)?);
             }
             let output = if payload.len() == 1 {
                 payload.into_iter().next().unwrap_or(Value::Null)
@@ -38,8 +40,8 @@ pub fn run(
             };
             writeln!(buf, "{}", serde_json::to_string_pretty(&output)?)?;
         } else {
-            for row in &indexed {
-                buf.write_all(build_indexed_markdown(row)?.as_bytes())?;
+            for row in &rows {
+                buf.write_all(build_indexed_markdown(&idx, row)?.as_bytes())?;
             }
         }
         write_output(output, &buf)?;
@@ -87,25 +89,21 @@ fn write_output(output: Option<&str>, bytes: &[u8]) -> Result<()> {
     }
 }
 
-fn resolve_indexed(selector: &str, project_filter: Option<&str>) -> Result<Vec<IndexedSession>> {
+fn resolve_indexed(
+    selector: &str,
+    project_filter: Option<&str>,
+) -> Result<(IndexStore, Vec<IndexedSession>)> {
     let providers = enabled_default()?;
-    if providers.is_empty() {
-        return Ok(Vec::new());
-    }
     let mut idx = IndexStore::open()?;
-    idx.ensure_fresh(&providers)?;
-    Ok(idx
-        .query_session_matches(selector, project_filter)?
-        .into_iter()
-        .filter(|row| {
-            row.present_on_disk
-                && (row.provider == "opencode" || Path::new(&row.file_path).exists())
-        })
-        .collect())
+    if !providers.is_empty() {
+        idx.ensure_fresh(&providers)?;
+    }
+    let rows = idx.query_session_matches(selector, project_filter)?;
+    Ok((idx, rows))
 }
 
-fn build_indexed_markdown(row: &IndexedSession) -> Result<String> {
-    if row.provider == "claude" {
+fn build_indexed_markdown(idx: &IndexStore, row: &IndexedSession) -> Result<String> {
+    if row.provider == "claude" && row.present_on_disk && Path::new(&row.file_path).is_file() {
         return build_markdown(&row.project_name, Path::new(&row.file_path));
     }
 
@@ -143,23 +141,10 @@ fn build_indexed_markdown(row: &IndexedSession) -> Result<String> {
     }
     buf.push_str("\n---\n\n");
 
-    if matches!(
-        row.provider.as_str(),
-        "gemini" | "opencode" | "cline" | "roo"
-    ) {
-        for message in normalized_record(row)?.messages {
-            buf.push_str(&format!(
-                "## {}\n\n{}\n\n---\n\n",
-                title_case(&message.msg_type),
-                message.content
-            ));
-        }
-        return Ok(buf);
-    }
+    let on_disk_file = row.present_on_disk && Path::new(&row.file_path).is_file();
 
-    // VS Code chat sessions are one (possibly delta-logged) JSON document, not
-    // message-per-line JSONL — replay and flatten instead of streaming.
-    if row.provider == "copilot-vscode" {
+    // VS Code chat sessions are one (possibly delta-logged) JSON document.
+    if row.provider == "copilot-vscode" && on_disk_file {
         let session = copilot_vscode::load_session_value(Path::new(&row.file_path))?;
         for msg in copilot_vscode::session_messages(&session) {
             buf.push_str(&format!("## {}\n", title_case(msg.role)));
@@ -172,37 +157,47 @@ fn build_indexed_markdown(row: &IndexedSession) -> Result<String> {
         return Ok(buf);
     }
 
-    stream_records(Path::new(&row.file_path), |record| {
-        if let Some((role, text)) = generic_message_text(&row.provider, record) {
-            let ts = record["timestamp"]
-                .as_str()
-                .map(|s| &s[..19.min(s.len())])
-                .unwrap_or("");
-            buf.push_str(&format!("## {}\n", title_case(&role)));
-            if !ts.is_empty() {
-                buf.push_str(&format!("*{}*\n\n", ts));
+    if matches!(
+        row.provider.as_str(),
+        "codex" | "copilot" | "pi" | "omp" | "openclaw"
+    ) && on_disk_file
+    {
+        stream_records(Path::new(&row.file_path), |record| {
+            if let Some((role, text)) = generic_message_text(&row.provider, record) {
+                let ts: String = record["timestamp"]
+                    .as_str()
+                    .map(|s| s.chars().take(19).collect())
+                    .unwrap_or_default();
+                buf.push_str(&format!("## {}\n", title_case(&role)));
+                if !ts.is_empty() {
+                    buf.push_str(&format!("*{}*\n\n", ts));
+                }
+                buf.push_str(&text);
+                buf.push_str("\n\n---\n\n");
             }
-            buf.push_str(&text);
-            buf.push_str("\n\n---\n\n");
+            true
+        })?;
+        return Ok(buf);
+    }
+
+    // All other providers (SQLite-backed, multi-file, and retained off-disk sessions):
+    // read the normalized messages directly from the compressed index.
+    for msg in idx.query_session_messages(row.rowid)? {
+        buf.push_str(&format!("## {}\n", title_case(&msg.message_type)));
+        if let Some(dt) = msg.timestamp_ms.and_then(DateTime::from_timestamp_millis) {
+            buf.push_str(&format!("*{}*\n\n", dt.format("%Y-%m-%dT%H:%M:%S")));
         }
-        true
-    })?;
+        buf.push_str(&msg.content);
+        buf.push_str("\n\n---\n\n");
+    }
     Ok(buf)
 }
 
-fn build_indexed_json_value(row: &IndexedSession) -> Result<Value> {
+fn build_indexed_json_value(idx: &IndexStore, row: &IndexedSession) -> Result<Value> {
     let mut records = Vec::new();
     let mut messages = Vec::new();
-    if matches!(
-        row.provider.as_str(),
-        "gemini" | "opencode" | "cline" | "roo"
-    ) {
-        for message in normalized_record(row)?.messages {
-            messages.push(serde_json::json!({"role": message.msg_type, "text": message.content,
-                "timestamp": message.timestamp_ms.and_then(DateTime::from_timestamp_millis).map(|d| d.to_rfc3339())}));
-        }
-        records = messages.clone();
-    } else if row.provider == "copilot-vscode" {
+    let on_disk_file = row.present_on_disk && Path::new(&row.file_path).is_file();
+    if row.provider == "copilot-vscode" && on_disk_file {
         let session = copilot_vscode::load_session_value(Path::new(&row.file_path))?;
         for msg in copilot_vscode::session_messages(&session) {
             messages.push(serde_json::json!({
@@ -215,7 +210,11 @@ fn build_indexed_json_value(row: &IndexedSession) -> Result<Value> {
             }));
         }
         records.push(session);
-    } else {
+    } else if matches!(
+        row.provider.as_str(),
+        "claude" | "codex" | "copilot" | "pi" | "omp" | "openclaw"
+    ) && on_disk_file
+    {
         stream_records(Path::new(&row.file_path), |record| {
             if let Some((role, text)) = generic_message_text(&row.provider, record) {
                 messages.push(serde_json::json!({
@@ -227,6 +226,18 @@ fn build_indexed_json_value(row: &IndexedSession) -> Result<Value> {
             records.push(record.clone());
             true
         })?;
+    } else {
+        for msg in idx.query_session_messages(row.rowid)? {
+            messages.push(serde_json::json!({
+                "role": msg.message_type,
+                "text": msg.content,
+                "timestamp": msg
+                    .timestamp_ms
+                    .and_then(DateTime::from_timestamp_millis)
+                    .map(|d| d.to_rfc3339()),
+            }));
+        }
+        records = messages.clone();
     }
     Ok(serde_json::json!({
         "provider": row.provider,
@@ -364,10 +375,10 @@ fn build_markdown(project: &str, path: &Path) -> Result<String> {
     buf.push_str("---\n\n");
 
     stream_records(path, |record| {
-        let ts = record["timestamp"]
+        let ts: String = record["timestamp"]
             .as_str()
-            .map(|s| &s[..19.min(s.len())])
-            .unwrap_or("");
+            .map(|s| s.chars().take(19).collect())
+            .unwrap_or_default();
 
         match record["type"].as_str().unwrap_or("") {
             "user" => {
@@ -481,22 +492,4 @@ fn build_json_value(project: &str, path: &Path) -> Result<Value> {
         "message_count": stats.message_count,
         "messages": messages,
     }))
-}
-
-fn normalized_record(row: &IndexedSession) -> Result<scriber::providers::ProviderRecord> {
-    use scriber::providers::{DiscoveredFile, SessionProvider};
-    let file = DiscoveredFile {
-        path: row.file_path.clone().into(),
-        project_display: row.project_name.clone(),
-        parent_session_id: None,
-        archived: false,
-        source_key: None,
-    };
-    match row.provider.as_str() {
-        "gemini" => scriber::providers::GeminiProvider::new()?.parse(&file),
-        "opencode" => scriber::providers::OpenCodeProvider::new()?.parse(&file),
-        "cline" => scriber::providers::ClineProvider::new()?.parse(&file),
-        "roo" => scriber::providers::RooProvider::new()?.parse(&file),
-        _ => anyhow::bail!("unsupported normalized provider"),
-    }
 }

@@ -32,6 +32,14 @@ fn clean_cmd(bin: &Path, home: &Path) -> Command {
         "PI_CONFIG_DIR",
         "OMP_PROFILE",
         "PI_PROFILE",
+        "SCRIBER_ANTIGRAVITY_DIR",
+        "SCRIBER_CURSOR_DIR",
+        "GOOSE_PATH_ROOT",
+        "SCRIBER_ZED_DIR",
+        "SCRIBER_DROID_DIR",
+        "SCRIBER_KIRO_DIR",
+        "VIBE_HOME",
+        "SCRIBER_OPENHANDS_DIR",
     ] {
         cmd.env_remove(key);
     }

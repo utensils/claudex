@@ -118,6 +118,14 @@ fn run(home: &Path, args: &[&str]) -> std::process::Output {
         "PI_CONFIG_DIR",
         "OMP_PROFILE",
         "PI_PROFILE",
+        "SCRIBER_ANTIGRAVITY_DIR",
+        "SCRIBER_CURSOR_DIR",
+        "GOOSE_PATH_ROOT",
+        "SCRIBER_ZED_DIR",
+        "SCRIBER_DROID_DIR",
+        "SCRIBER_KIRO_DIR",
+        "VIBE_HOME",
+        "SCRIBER_OPENHANDS_DIR",
     ] {
         cmd.env_remove(key);
     }
@@ -2343,7 +2351,7 @@ fn export_falls_back_to_files_when_index_is_unreadable() {
 }
 
 #[test]
-fn export_project_skips_retained_index_rows() {
+fn export_project_exports_retained_index_rows_from_index() {
     let home = fixture_home();
     let retained = write_session(
         &home.path().join(".claude/projects"),
@@ -2371,8 +2379,8 @@ fn export_project_skips_retained_index_rows() {
         "live matching session should export: {s}"
     );
     assert!(
-        !s.contains("deleted but retained"),
-        "retained off-disk rows should not be read from raw files: {s}"
+        s.contains("deleted but retained"),
+        "retained off-disk rows should export from compressed index messages: {s}"
     );
 }
 

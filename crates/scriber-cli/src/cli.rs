@@ -27,6 +27,17 @@ pub enum ProviderArg {
     OpenCode,
     Cline,
     Roo,
+    Antigravity,
+    Cursor,
+    Goose,
+    Zed,
+    Kilo,
+    Droid,
+    Kiro,
+    Vibe,
+    Crush,
+    #[value(name = "openhands")]
+    OpenHands,
 }
 
 impl From<ProviderArg> for ProviderKind {
@@ -43,6 +54,16 @@ impl From<ProviderArg> for ProviderKind {
             ProviderArg::OpenCode => ProviderKind::OpenCode,
             ProviderArg::Cline => ProviderKind::Cline,
             ProviderArg::Roo => ProviderKind::Roo,
+            ProviderArg::Antigravity => ProviderKind::Antigravity,
+            ProviderArg::Cursor => ProviderKind::Cursor,
+            ProviderArg::Goose => ProviderKind::Goose,
+            ProviderArg::Zed => ProviderKind::Zed,
+            ProviderArg::Kilo => ProviderKind::Kilo,
+            ProviderArg::Droid => ProviderKind::Droid,
+            ProviderArg::Kiro => ProviderKind::Kiro,
+            ProviderArg::Vibe => ProviderKind::Vibe,
+            ProviderArg::Crush => ProviderKind::Crush,
+            ProviderArg::OpenHands => ProviderKind::OpenHands,
         }
     }
 }

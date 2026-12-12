@@ -17,28 +17,48 @@ use crate::parser::ModelSessionStats;
 use crate::types::TokenUsage;
 
 mod additional;
+pub mod antigravity;
 pub mod claude;
 pub mod cline;
 pub mod codex;
 pub mod copilot;
 pub mod copilot_vscode;
+pub mod crush;
+pub mod cursor;
+pub mod droid;
 pub mod gemini;
+pub mod goose;
+pub mod kilo;
+pub mod kiro;
 pub mod omp;
 pub mod openclaw;
 pub mod opencode;
+pub mod openhands;
 pub mod pi;
 pub(crate) mod pr;
+pub mod vibe;
+pub mod zed;
 
+pub use antigravity::AntigravityProvider;
 pub use claude::ClaudeProvider;
 pub use cline::{ClineProvider, RooProvider};
 pub use codex::CodexProvider;
 pub use copilot::CopilotProvider;
 pub use copilot_vscode::CopilotVscodeProvider;
+pub use crush::CrushProvider;
+pub use cursor::CursorProvider;
+pub use droid::DroidProvider;
 pub use gemini::GeminiProvider;
+pub use goose::GooseProvider;
+pub use kilo::KiloProvider;
+pub use kiro::KiroProvider;
 pub use omp::OmpProvider;
 pub use openclaw::OpenClawProvider;
 pub use opencode::OpenCodeProvider;
+pub use openhands::OpenHandsProvider;
 pub use pi::PiProvider;
+pub use vibe::VibeProvider;
+pub use zed::ZedProvider;
 
 /// Expand a leading `~/` (or bare `~`) to the user's home directory. Used by
 /// providers whose data root can be overridden through an environment variable.
@@ -170,6 +190,16 @@ pub enum Provider {
     OpenCode(OpenCodeProvider),
     Cline(ClineProvider),
     Roo(RooProvider),
+    Antigravity(AntigravityProvider),
+    Cursor(CursorProvider),
+    Goose(GooseProvider),
+    Zed(ZedProvider),
+    Kilo(KiloProvider),
+    Droid(DroidProvider),
+    Kiro(KiroProvider),
+    Vibe(VibeProvider),
+    Crush(CrushProvider),
+    OpenHands(OpenHandsProvider),
     Additional(Box<additional::AdditionalProvider>),
 }
 
@@ -187,6 +217,16 @@ impl Provider {
             Provider::OpenCode(p) => p,
             Provider::Cline(p) => p,
             Provider::Roo(p) => p,
+            Provider::Antigravity(p) => p,
+            Provider::Cursor(p) => p,
+            Provider::Goose(p) => p,
+            Provider::Zed(p) => p,
+            Provider::Kilo(p) => p,
+            Provider::Droid(p) => p,
+            Provider::Kiro(p) => p,
+            Provider::Vibe(p) => p,
+            Provider::Crush(p) => p,
+            Provider::OpenHands(p) => p,
             Provider::Additional(p) => p.as_ref(),
         }
     }
@@ -222,10 +262,10 @@ impl Provider {
             .collect();
         directories.sort();
         directories.dedup();
-        Self::Additional(Box::new(additional::AdditionalProvider {
-            base: self,
+        Self::Additional(Box::new(additional::AdditionalProvider::new(
+            self,
             directories,
-        }))
+        )))
     }
 
     pub fn root_dirs(&self) -> Vec<PathBuf> {
@@ -286,6 +326,16 @@ pub fn all_configured(config: &crate::config::SourceConfig) -> Result<Vec<Provid
         Provider::OpenCode(OpenCodeProvider::new()?),
         Provider::Cline(ClineProvider::new()?),
         Provider::Roo(RooProvider::new()?),
+        Provider::Antigravity(AntigravityProvider::new()?),
+        Provider::Cursor(CursorProvider::new()?),
+        Provider::Goose(GooseProvider::new()?),
+        Provider::Zed(ZedProvider::new()?),
+        Provider::Kilo(KiloProvider::new()?),
+        Provider::Droid(DroidProvider::new()?),
+        Provider::Kiro(KiroProvider::new()?),
+        Provider::Vibe(VibeProvider::new()?),
+        Provider::Crush(CrushProvider::new()?),
+        Provider::OpenHands(OpenHandsProvider::new()?),
     ];
     Ok(candidates
         .into_iter()

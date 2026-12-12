@@ -44,7 +44,7 @@ const SCHEMA_VERSION: i64 = 9;
 /// Review promotional rates after 2026-12-31 (Gemini 3.6–3.8 Flash, GPT-6
 /// Rosalind, GPT-6 / 6.2 Astra for Law); any changed published rate needs
 /// another bump.
-pub const PRICING_REVISION: i64 = 11;
+pub const PRICING_REVISION: i64 = 12;
 
 /// Revision for canonical project/worktree normalization. Bump when the
 /// 4-layer resolver rules in `crate::project` improve so retained rows are

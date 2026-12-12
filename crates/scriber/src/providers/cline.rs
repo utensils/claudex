@@ -32,6 +32,14 @@ impl ClineProvider {
     pub fn at(root: PathBuf) -> Self {
         Self { roots: vec![root] }
     }
+
+    /// Construct a Cline-format extension provider for a specific VS Code
+    /// extension ID (used by Roo Code and Kilo Code).
+    pub(crate) fn for_extension(home: &Path, extension_id: &str) -> Self {
+        Self {
+            roots: extension_roots(home, extension_id),
+        }
+    }
 }
 
 impl RooProvider {
