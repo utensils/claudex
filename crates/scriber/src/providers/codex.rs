@@ -114,6 +114,7 @@ fn parse_ts(ts: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Token usage normalized into scriber's fresh/cache-write/cache-read buckets.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct CodexTokens {
     input: u64,
     cached_input: u64,
@@ -134,16 +135,44 @@ impl CodexTokens {
 struct CodexTokenTracker {
     cumulative: Option<CodexTokens>,
     delta: Option<CodexTokens>,
+    last_cumulative: Option<CodexTokens>,
+    last_delta: Option<CodexTokens>,
+    had_cumulative_only_before_delta: bool,
 }
 
 impl CodexTokenTracker {
     fn observe(&mut self, info: &Value) {
-        if let Some(tokens) = codex_tokens(&info["total_token_usage"]) {
+        let cur_cum = codex_tokens(&info["total_token_usage"]);
+        let cur_delta = codex_tokens(&info["last_token_usage"]);
+
+        // Codex frequently re-emits identical `token_count` events (e.g. on
+        // rate-limit updates) with the exact same cumulative & last usage.
+        if cur_cum.is_some() && cur_cum == self.last_cumulative && cur_delta == self.last_delta {
+            return;
+        }
+        if cur_cum.is_some() {
+            self.last_cumulative = cur_cum;
+        }
+        if cur_delta.is_some() {
+            self.last_delta = cur_delta;
+        }
+
+        let prev_cum = self.cumulative;
+        if let Some(tokens) = cur_cum {
+            if self.delta.is_none() && cur_delta.is_none() {
+                self.had_cumulative_only_before_delta = true;
+            }
             self.cumulative = Some(tokens);
         }
-        if let Some(tokens) = codex_tokens(&info["last_token_usage"]) {
+        if let Some(tokens) = cur_delta {
             if let Some(acc) = &mut self.delta {
                 acc.add(&tokens);
+            } else if self.had_cumulative_only_before_delta
+                && let Some(mut base) = prev_cum
+            {
+                base.add(&tokens);
+                self.delta = Some(base);
+                self.had_cumulative_only_before_delta = false;
             } else {
                 self.delta = Some(tokens);
             }
@@ -163,15 +192,19 @@ fn parse_codex_session(path: &Path) -> Result<ProviderRecord> {
     let mut source: Option<Value> = None;
     let mut model_provider: Option<String> = None;
     let mut forked_from_id: Option<String> = None;
+    let mut subagent_parent_id: Option<String> = None;
     let mut git_branch: Option<String> = None;
     let mut tokens = CodexTokenTracker::default();
     let mut pr_links_seen = BTreeSet::new();
     let mut gh_pr_call_ids = BTreeSet::new();
+    let mut seen_files = BTreeSet::new();
+    let mut last_msg: Option<(String, String)> = None;
 
     stream_records(path, |record| {
         let timestamp = record["timestamp"].as_str();
-        let timestamp_ms = timestamp.and_then(|ts| parse_ts(ts).map(|dt| dt.timestamp_millis()));
-        if let Some(ts) = timestamp.and_then(parse_ts) {
+        let parsed_ts = timestamp.and_then(parse_ts);
+        let timestamp_ms = parsed_ts.map(|dt| dt.timestamp_millis());
+        if let Some(ts) = parsed_ts {
             if entry.first_timestamp.is_none_or(|p| ts < p) {
                 entry.first_timestamp = Some(ts);
             }
@@ -192,7 +225,17 @@ fn parse_codex_session(path: &Path) -> Result<ProviderRecord> {
                 set_json_if_present(&mut source, &p["source"]);
                 set_if_present(&mut model_provider, p["model_provider"].as_str());
                 set_if_present(&mut forked_from_id, p["forked_from_id"].as_str());
+                set_if_present(
+                    &mut subagent_parent_id,
+                    p["source"]["subagent"]["thread_spawn"]["parent_thread_id"].as_str(),
+                );
                 set_if_present(&mut git_branch, p["git"]["branch"].as_str());
+                if entry.repo_remote.is_none()
+                    && let Some(url) = p["git"]["repository_url"].as_str()
+                    && !url.is_empty()
+                {
+                    entry.repo_remote = Some(url.to_string());
+                }
             }
             Some("turn_context") => {
                 if entry.model.is_none()
@@ -209,6 +252,8 @@ fn parse_codex_session(path: &Path) -> Result<ProviderRecord> {
                     &mut tokens,
                     &mut pr_links_seen,
                     &mut gh_pr_call_ids,
+                    &mut seen_files,
+                    &mut last_msg,
                     &record["payload"],
                     timestamp,
                     timestamp_ms,
@@ -220,6 +265,8 @@ fn parse_codex_session(path: &Path) -> Result<ProviderRecord> {
                     &mut tokens,
                     &mut pr_links_seen,
                     &mut gh_pr_call_ids,
+                    &mut seen_files,
+                    &mut last_msg,
                     record,
                     timestamp,
                     timestamp_ms,
@@ -243,7 +290,7 @@ fn parse_codex_session(path: &Path) -> Result<ProviderRecord> {
         entry.session_id = session_id_from_path(path);
     }
     entry.project_display = cwd.clone().unwrap_or_else(|| "unknown".to_string());
-    entry.parent_session_id = forked_from_id.clone();
+    entry.parent_session_id = forked_from_id.clone().or(subagent_parent_id);
     entry.source_key = entry.session_id.clone();
 
     // Modern Codex transcripts expose `last_token_usage`, the per-turn delta.
@@ -288,11 +335,14 @@ fn parse_codex_session(path: &Path) -> Result<ProviderRecord> {
     Ok(entry)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_payload(
     entry: &mut ProviderRecord,
     tokens: &mut CodexTokenTracker,
     pr_links_seen: &mut BTreeSet<String>,
     gh_pr_call_ids: &mut BTreeSet<String>,
+    seen_files: &mut BTreeSet<String>,
+    last_msg: &mut Option<(String, String)>,
     payload: &Value,
     timestamp: Option<&str>,
     timestamp_ms: Option<i64>,
@@ -304,10 +354,17 @@ fn handle_payload(
         Some("message") => {
             let role = payload["role"].as_str().unwrap_or("");
             if role == "user" || role == "assistant" {
-                entry.message_count += 1;
-                if let Some(text) = message_text(payload)
-                    && !text.is_empty()
+                let text = message_text(payload).unwrap_or_default();
+                if !text.is_empty()
+                    && last_msg
+                        .as_ref()
+                        .is_some_and(|(r, t)| r == role && t == &text)
                 {
+                    return;
+                }
+                entry.message_count += 1;
+                if !text.is_empty() {
+                    *last_msg = Some((role.to_string(), text.clone()));
                     entry.messages.push(MessageForFts {
                         msg_type: role.to_string(),
                         content: text.clone(),
@@ -320,10 +377,17 @@ fn handle_payload(
             }
         }
         Some("user_message") => {
-            entry.message_count += 1;
-            if let Some(text) = payload["message"].as_str()
-                && !text.is_empty()
+            let text = payload["message"].as_str().unwrap_or("");
+            if !text.is_empty()
+                && last_msg
+                    .as_ref()
+                    .is_some_and(|(r, t)| r == "user" && t == text)
             {
+                return;
+            }
+            entry.message_count += 1;
+            if !text.is_empty() {
+                *last_msg = Some(("user".to_string(), text.to_string()));
                 entry.messages.push(MessageForFts {
                     msg_type: "user".to_string(),
                     content: text.to_string(),
@@ -332,10 +396,17 @@ fn handle_payload(
             }
         }
         Some("agent_message") => {
-            entry.message_count += 1;
-            if let Some(text) = payload["message"].as_str()
-                && !text.is_empty()
+            let text = payload["message"].as_str().unwrap_or("");
+            if !text.is_empty()
+                && last_msg
+                    .as_ref()
+                    .is_some_and(|(r, t)| r == "assistant" && t == text)
             {
+                return;
+            }
+            entry.message_count += 1;
+            if !text.is_empty() {
+                *last_msg = Some(("assistant".to_string(), text.to_string()));
                 entry.messages.push(MessageForFts {
                     msg_type: "assistant".to_string(),
                     content: text.to_string(),
@@ -348,6 +419,7 @@ fn handle_payload(
         }
         Some("reasoning") | Some("agent_reasoning") => entry.thinking_block_count += 1,
         Some("function_call") | Some("custom_tool_call") => {
+            *last_msg = None;
             push_tool(entry, payload["name"].as_str().unwrap_or("tool"));
             if payload_command_mentions_gh_pr(payload)
                 && let Some(call_id) = payload["call_id"]
@@ -374,7 +446,16 @@ fn handle_payload(
                 append_github_pr_links(entry, pr_links_seen, &text, timestamp);
             }
         }
-        Some("patch_apply_end") => push_tool(entry, "apply_patch"),
+        Some("patch_apply_end") => {
+            push_tool(entry, "apply_patch");
+            if let Some(changes) = payload["changes"].as_object() {
+                for file_path in changes.keys() {
+                    if !file_path.is_empty() && seen_files.insert(file_path.clone()) {
+                        entry.file_paths_modified.push(file_path.clone());
+                    }
+                }
+            }
+        }
         Some("turn_aborted") => {
             *entry
                 .stop_reason_counts

@@ -13,11 +13,15 @@ readme = "README.md"
 keywords = ["claude", "claude-code", "sessions", "codex", "copilot"]
 categories = ["development-tools"]
 
+[features]
+default = ["bundled-sqlite"]
+bundled-sqlite = ["rusqlite/bundled"]
+
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
 dirs.workspace = true
-rusqlite.workspace = true
+rusqlite = { version = "0.39", default-features = true }
 serde.workspace = true
 serde_json.workspace = true
 zstd.workspace = true

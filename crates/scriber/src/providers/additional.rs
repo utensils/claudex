@@ -99,20 +99,47 @@ fn collect(
             if id == "copilot" && path.file_name().is_none_or(|name| name != "events.jsonl") {
                 continue;
             }
+            if id == "copilot-vscode"
+                && path
+                    .file_name()
+                    .is_some_and(|name| name == "workspace.json")
+            {
+                continue;
+            }
             let parent_session_id = if id == "claude" {
-                path.parent()
-                    .filter(|p| p.file_name().is_some_and(|name| name == "subagents"))
-                    .and_then(Path::parent)
-                    .and_then(Path::file_name)
-                    .map(|s| s.to_string_lossy().into_owned())
+                let in_subagents = path
+                    .ancestors()
+                    .skip(1)
+                    .any(|a| a.file_name().is_some_and(|name| name == "subagents"));
+                if in_subagents {
+                    let is_agent = path
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .is_some_and(|n| n.starts_with("agent-"));
+                    if !is_agent {
+                        continue;
+                    }
+                    path.ancestors()
+                        .skip(1)
+                        .find(|a| a.file_name().is_some_and(|name| name == "subagents"))
+                        .and_then(Path::parent)
+                        .and_then(Path::file_name)
+                        .map(|s| s.to_string_lossy().into_owned())
+                } else {
+                    None
+                }
             } else {
                 None
             };
+            let archived = id == "codex"
+                && path
+                    .ancestors()
+                    .any(|a| a.file_name().is_some_and(|n| n == "archived_sessions"));
             out.push(DiscoveredFile {
                 path: path.clone(),
                 project_display: String::new(),
                 parent_session_id,
-                archived: false,
+                archived,
                 source_key: if id == "codex" {
                     super::codex::rollout_uuid(&path)
                 } else {

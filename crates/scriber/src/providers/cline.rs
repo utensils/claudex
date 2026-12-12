@@ -62,10 +62,17 @@ fn extension_roots(home: &Path, id: &str) -> Vec<PathBuf> {
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".config"))
     };
-    ["Code", "Code - Insiders", "VSCodium"]
-        .into_iter()
-        .map(|editor| config.join(editor).join("User/globalStorage").join(id))
-        .collect()
+    [
+        "Code",
+        "Code - Insiders",
+        "VSCodium",
+        "Cursor",
+        "Windsurf",
+        "Antigravity",
+    ]
+    .into_iter()
+    .map(|editor| config.join(editor).join("User/globalStorage").join(id))
+    .collect()
 }
 
 impl SessionProvider for ClineProvider {
@@ -550,8 +557,17 @@ fn parse_legacy(file: &DiscoveredFile) -> Result<ProviderRecord> {
                 .or_default()
                 .assistant_message_count += 1;
         }
+        let before_tokens = record.usage.total_tokens();
+        let before_cost = record.embedded_cost;
         usage(&mut record, &model, &value, false);
-        saw_usage = true;
+        let has_nonzero = record.usage.total_tokens() > before_tokens
+            || record.embedded_cost != before_cost
+            || value["tokensIn"].as_u64().unwrap_or(0) > 0
+            || value["tokensOut"].as_u64().unwrap_or(0) > 0
+            || value["cost"].as_f64().unwrap_or(0.0) > 0.0;
+        if has_nonzero {
+            saw_usage = true;
+        }
     }
     if !saw_usage && history.is_object() {
         let model = legacy_model(&metadata, &history, i64::MAX);

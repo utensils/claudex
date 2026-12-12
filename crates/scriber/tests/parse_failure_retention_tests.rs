@@ -30,7 +30,7 @@ fn temporarily_invalid_transcript_preserves_indexed_data_and_recovers() {
             )
             .unwrap();
         let messages: i64 = conn
-            .query_row("SELECT COUNT(*) FROM messages_fts", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
             .unwrap();
         (tokens, messages)
     };

@@ -6,12 +6,16 @@ use std::sync::OnceLock;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-/// Extra transcript directories, grouped by provider identifier.
+/// Extra transcript directories (grouped by provider) and optional project
+/// path normalization overrides (`pattern` → `canonical_project_root`).
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceConfig {
     #[serde(default)]
     pub providers: BTreeMap<String, ProviderPaths>,
+    /// Optional worktree/path normalization overrides (`prefix` or `prefix*` → canonical project root).
+    #[serde(default)]
+    pub projects: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

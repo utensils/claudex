@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use crate::filter::ResolvedFilter;
 use crate::parser::ModelSessionStats;
+use crate::project::{ProjectResolver, short_project_label};
 use crate::providers::Provider;
 use crate::providers::pr::{
     extract_github_pr_links, looks_like_final_pr_text, looks_like_gh_pr_command,
@@ -34,16 +35,21 @@ fn looks_like_session_id_prefix(selector: &str) -> bool {
 }
 
 const STALE_SECS: u64 = 300;
-const SCHEMA_VERSION: i64 = 8;
+const SCHEMA_VERSION: i64 = 9;
 
 /// Pricing-table revision. Bump this in any change that alters
 /// `ModelPricing::for_model`; on the next open, every `cost_source = 'computed'`
 /// row is repriced in place (see `maybe_reprice`). Independent of
 /// `SCHEMA_VERSION`, which tracks table shape rather than cost values.
-/// Review promotional rates after 2026-11-30 (GPT-5.6 Sol, Gemini 4 Carbon /
-/// Argon) and 2026-12-31 (Gemini 3.6–3.8 Flash, GPT-6 Rosalind, GPT-6 / 6.2
-/// Astra for Law); any changed published rate needs another bump.
-pub const PRICING_REVISION: i64 = 10;
+/// Review promotional rates after 2026-12-31 (Gemini 3.6–3.8 Flash, GPT-6
+/// Rosalind, GPT-6 / 6.2 Astra for Law); any changed published rate needs
+/// another bump.
+pub const PRICING_REVISION: i64 = 11;
+
+/// Revision for canonical project/worktree normalization. Bump when the
+/// 4-layer resolver rules in `crate::project` improve so retained rows are
+/// re-normalized in place without losing history.
+const PROJECT_NORMALIZATION_REVISION: i64 = 1;
 
 /// Revision for provider-derived PR links. Bump when Codex/Pi PR extraction
 /// changes; `scriber prs` then performs a targeted, line-prefiltered backfill
@@ -107,10 +113,8 @@ WHERE provider = 'codex'
 "#;
 
 /// Child tables whose rows hang off a single `sessions` row, paired with the
-/// column that references `sessions(id)`. `messages_fts` is a virtual table
-/// (no `ON DELETE CASCADE`), so we always clean it up explicitly; the rest are
-/// listed here so re-indexing a session in place can clear its derived rows
-/// without deleting (and thus losing the retained) parent row.
+/// column that references `sessions(id)`. `messages` + `messages_fts` are
+/// cleaned up explicitly via indexed rowid lookup before deleting `messages`.
 const DERIVED_TABLES: &[(&str, &str)] = &[
     ("token_usage", "session_id"),
     ("tool_calls", "session_id"),
@@ -121,18 +125,73 @@ const DERIVED_TABLES: &[(&str, &str)] = &[
     ("stop_reasons", "session_rowid"),
     ("attachments", "session_rowid"),
     ("permission_changes", "session_rowid"),
-    ("messages_fts", "session_id"),
 ];
 
-/// Delete every derived row for a session id across all child tables. Used when
-/// re-indexing a changed file in place: the `sessions` row (and its retained
-/// metadata) is kept and updated, but its derived data is rebuilt from scratch.
+const MSG_TYPE_USER: i64 = 0;
+const MSG_TYPE_ASSISTANT: i64 = 1;
+
+fn encode_msg_type(role: &str) -> i64 {
+    if role.eq_ignore_ascii_case("user") {
+        MSG_TYPE_USER
+    } else {
+        MSG_TYPE_ASSISTANT
+    }
+}
+
+fn decode_msg_type(code: i64) -> &'static str {
+    if code == MSG_TYPE_USER {
+        "user"
+    } else {
+        "assistant"
+    }
+}
+
+fn compress_message(text: &str) -> Result<Vec<u8>> {
+    Ok(zstd::bulk::compress(text.as_bytes(), 3)?)
+}
+
+fn decompress_message(blob: &[u8]) -> String {
+    match zstd::stream::decode_all(blob) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(_) => String::from_utf8_lossy(blob).into_owned(),
+    }
+}
+
+/// Delete every derived row for a session id across all child tables. Uses
+/// prepared cached statements and O(log N) rowid deletes on contentless
+/// `messages_fts` instead of full-table FTS scans.
 fn delete_session_derived(tx: &rusqlite::Transaction, session_id: i64) -> Result<()> {
+    // 1. Delete FTS postings for this session's messages by exact rowid (O(log N)).
+    let msg_ids: Vec<i64> = {
+        let mut stmt = tx.prepare_cached("SELECT id FROM messages WHERE session_id = ?")?;
+        stmt.query_map(params![session_id], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    if !msg_ids.is_empty() {
+        let mut del_fts = tx.prepare_cached("DELETE FROM messages_fts WHERE rowid = ?")?;
+        for mid in msg_ids {
+            del_fts.execute(params![mid])?;
+        }
+        let mut del_msgs = tx.prepare_cached("DELETE FROM messages WHERE session_id = ?")?;
+        del_msgs.execute(params![session_id])?;
+    }
+
+    // 2. Delete structured child rows using cached statements.
     for (table, col) in DERIVED_TABLES {
-        tx.execute(
-            &format!("DELETE FROM {table} WHERE {col} = ?"),
-            params![session_id],
-        )?;
+        let sql = match (*table, *col) {
+            ("token_usage", _) => "DELETE FROM token_usage WHERE session_id = ?",
+            ("tool_calls", _) => "DELETE FROM tool_calls WHERE session_id = ?",
+            ("turn_durations", _) => "DELETE FROM turn_durations WHERE session_rowid = ?",
+            ("pr_links", _) => "DELETE FROM pr_links WHERE session_rowid = ?",
+            ("file_modifications", _) => "DELETE FROM file_modifications WHERE session_rowid = ?",
+            ("thinking_usage", _) => "DELETE FROM thinking_usage WHERE session_rowid = ?",
+            ("stop_reasons", _) => "DELETE FROM stop_reasons WHERE session_rowid = ?",
+            ("attachments", _) => "DELETE FROM attachments WHERE session_rowid = ?",
+            ("permission_changes", _) => "DELETE FROM permission_changes WHERE session_rowid = ?",
+            _ => continue,
+        };
+        let mut stmt = tx.prepare_cached(sql)?;
+        stmt.execute(params![session_id])?;
     }
     Ok(())
 }
@@ -463,6 +522,53 @@ pub struct ProjectCostRow {
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
     pub models: Vec<String>,
+}
+
+/// Worktree-level breakdown within a canonical project.
+#[derive(Debug, Clone, Serialize)]
+pub struct WorktreeSummaryRow {
+    pub worktree: String,
+    pub raw_cwd: String,
+    pub session_count: i64,
+    pub cost_usd: f64,
+    pub last_timestamp_ms: Option<i64>,
+}
+
+/// Canonical project view rolling up all worktrees, subdirectories, and
+/// providers belonging to the same repository.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProjectSummaryRow {
+    pub project: String,
+    pub label: String,
+    pub repo_remote: Option<String>,
+    pub session_count: i64,
+    pub worktree_count: usize,
+    pub worktrees: Vec<WorktreeSummaryRow>,
+    pub providers: Vec<String>,
+    pub models: Vec<String>,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub cache_creation_tokens: i64,
+    pub cache_read_tokens: i64,
+    pub cost_usd: f64,
+    pub last_timestamp_ms: Option<i64>,
+}
+
+/// Lightweight spend & session count aggregate (used by `budget` instead of
+/// running the 13-query `query_summary` report).
+#[derive(Debug, Clone, Serialize)]
+pub struct SpendTotals {
+    pub total_sessions: i64,
+    pub total_cost: f64,
+}
+
+/// Decompressed message stored in `messages` (enables exporting retained
+/// off-disk sessions and fast context retrieval).
+#[derive(Debug, Clone, Serialize)]
+pub struct StoredMessage {
+    pub message_type: String,
+    pub content: String,
+    pub timestamp_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -796,7 +902,14 @@ impl IndexStore {
         }
         let conn = Connection::open(db_path)?;
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=30000;",
+            "PRAGMA journal_mode=WAL;
+             PRAGMA synchronous=NORMAL;
+             PRAGMA foreign_keys=ON;
+             PRAGMA busy_timeout=30000;
+             PRAGMA temp_store=MEMORY;
+             PRAGMA cache_size=-32000;
+             PRAGMA mmap_size=268435456;
+             PRAGMA journal_size_limit=67108864;",
         )?;
         let store = Self { conn };
         store.create_schema()?;
@@ -804,11 +917,9 @@ impl IndexStore {
     }
 
     fn create_schema(&self) -> Result<()> {
-        // Create meta first so we can read the stored schema version
-        self.conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
-        )?;
-
+        // Fast read-only check: if the DB is already at the latest schema,
+        // pricing, codex identity/fork, and project normalization revisions,
+        // return immediately with ZERO write locks and ZERO DDL.
         let stored_version: Option<i64> = self
             .conn
             .query_row(
@@ -819,11 +930,40 @@ impl IndexStore {
             .ok()
             .and_then(|s| s.parse().ok());
 
-        // The index is no longer an expendable cache: retained sessions (those
-        // archived or deleted from disk) cannot be rebuilt from source, so a
-        // schema bump must MIGRATE rather than DROP. The forward-only ladder in
-        // `migrate_schema` applies additive `ALTER TABLE`s; the only destructive
-        // path left is the explicit `scriber index --force`.
+        if stored_version == Some(SCHEMA_VERSION)
+            && self
+                .meta_get("pricing_revision")
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0)
+                >= PRICING_REVISION
+            && self.meta_get("codex_identity_revision").as_deref() == Some("1")
+            && !self.codex_fork_model_revision_is_stale()
+            && self
+                .meta_get("project_normalization_revision")
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0)
+                >= PROJECT_NORMALIZATION_REVISION
+        {
+            return Ok(());
+        }
+
+        // Detect pre-existing databases even if `meta('schema_version')` was deleted.
+        let has_existing_sessions_table: bool = self
+            .conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(false);
+
+        // Fresh DB: enable incremental auto-vacuum before creating tables.
+        if stored_version.is_none() && !has_existing_sessions_table {
+            let _ = self.conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;");
+        }
+
+        // The index is retentive: archived or deleted sessions cannot be
+        // rebuilt from source, so schema bumps always migrate non-destructively.
         self.conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS meta (
@@ -850,11 +990,15 @@ impl IndexStore {
                 last_seen       INTEGER,
                 extras          TEXT,
                 superseded_by   INTEGER,
-                source_key      TEXT
+                source_key      TEXT,
+                raw_cwd         TEXT,
+                worktree_name   TEXT,
+                repo_remote     TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_sessions_project   ON sessions(project_name);
             CREATE INDEX IF NOT EXISTS idx_sessions_timestamp ON sessions(first_timestamp DESC);
             CREATE INDEX IF NOT EXISTS idx_sessions_parent    ON sessions(parent_session_id);
+            CREATE INDEX IF NOT EXISTS idx_sessions_session_id ON sessions(session_id);
             CREATE TABLE IF NOT EXISTS token_usage (
                 session_id            INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                 model                 TEXT,
@@ -872,12 +1016,14 @@ impl IndexStore {
                 fast_usage            TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_token_usage_session ON token_usage(session_id);
+            CREATE INDEX IF NOT EXISTS idx_token_usage_session_model ON token_usage(session_id, model);
             CREATE TABLE IF NOT EXISTS tool_calls (
                 session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                 tool_name  TEXT    NOT NULL,
                 count      INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id);
+            CREATE INDEX IF NOT EXISTS idx_tool_calls_session_name ON tool_calls(session_id, tool_name);
             CREATE TABLE IF NOT EXISTS turn_durations (
                 session_rowid INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                 turn_number   INTEGER NOT NULL,
@@ -893,6 +1039,7 @@ impl IndexStore {
                 timestamp      TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_pr_links_session ON pr_links(session_rowid);
+            CREATE INDEX IF NOT EXISTS idx_pr_links_url     ON pr_links(pr_url);
             CREATE TABLE IF NOT EXISTS file_modifications (
                 session_rowid      INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                 file_path          TEXT    NOT NULL,
@@ -924,32 +1071,70 @@ impl IndexStore {
                 timestamp     TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_permission_session ON permission_changes(session_rowid);
-            CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
-                session_id   UNINDEXED,
-                message_type,
-                content,
-                timestamp    UNINDEXED,
-                tokenize     = 'porter unicode61'
+            CREATE TABLE IF NOT EXISTS messages (
+                id           INTEGER PRIMARY KEY,
+                session_id   INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                message_type INTEGER NOT NULL,
+                timestamp    INTEGER,
+                content_zstd BLOB    NOT NULL
             );
+            CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
             "#,
         )?;
 
-        // Apply forward-only migrations for DBs created before the current
-        // schema. Fresh DBs already have every column from the CREATE above, so
-        // the guarded `ALTER`s no-op; older DBs gain the new columns in place.
-        self.migrate_schema(stored_version)?;
+        // Apply forward-only migrations for DBs created before the current schema.
+        let migrated_v9 = if stored_version.is_some() || has_existing_sessions_table {
+            self.migrate_schema(stored_version)?
+        } else {
+            // Brand-new DB: create the v9 contentless FTS5 table + all secondary indexes directly.
+            self.conn.execute_batch(
+                r#"
+                CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+                    content,
+                    content = '',
+                    contentless_delete = 1,
+                    tokenize = 'porter unicode61'
+                );
+                CREATE INDEX IF NOT EXISTS idx_sessions_provider ON sessions(provider);
+                CREATE INDEX IF NOT EXISTS idx_sessions_present  ON sessions(present_on_disk);
+                CREATE INDEX IF NOT EXISTS idx_sessions_source   ON sessions(provider, source_key);
+                CREATE INDEX IF NOT EXISTS idx_sessions_active_provider_ts
+                    ON sessions(superseded_by, provider, first_timestamp DESC);
+                CREATE INDEX IF NOT EXISTS idx_sessions_activity_ts
+                    ON sessions(COALESCE(last_timestamp, first_timestamp));
+                CREATE INDEX IF NOT EXISTS idx_token_usage_cost_source ON token_usage(cost_source);
+                "#,
+            )?;
+            false
+        };
 
-        self.conn.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
-            params![SCHEMA_VERSION.to_string()],
+        // Ensure FTS stays in sync even if `ON DELETE CASCADE` removes `messages`.
+        self.conn.execute_batch(
+            "CREATE TRIGGER IF NOT EXISTS trg_messages_ad AFTER DELETE ON messages BEGIN
+                 DELETE FROM messages_fts WHERE rowid = old.id;
+             END;",
         )?;
 
-        // Reprice retained rows in place if the pricing table advanced. Runs
-        // after the v6 migration has populated `cost_source`, so provider costs
-        // are already protected. No-op for a fresh DB (no rows yet).
+        if stored_version != Some(SCHEMA_VERSION) {
+            self.conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)",
+                params![SCHEMA_VERSION.to_string()],
+            )?;
+        }
+
+        // Reprice retained rows in place if the pricing table advanced.
         self.maybe_reprice()?;
         self.reconcile_codex_identities()?;
         self.ensure_codex_fork_models_fresh()?;
+        self.maybe_normalize_projects()?;
+
+        // After migrating legacy v8 FTS content into compressed `messages`,
+        // reclaim the ~1 GB of freed pages once so the DB shrinks immediately.
+        if migrated_v9 {
+            let _ = self
+                .conn
+                .execute_batch("PRAGMA auto_vacuum = INCREMENTAL; VACUUM;");
+        }
 
         Ok(())
     }
@@ -1004,15 +1189,13 @@ impl IndexStore {
     }
 
     /// Forward-only migration ladder keyed on the stored `schema_version`. Each
-    /// step is additive and idempotent so retained data is never lost. `from`
-    /// is `None` for a brand-new DB (every column already exists → all no-ops).
-    fn migrate_schema(&self, from: Option<i64>) -> Result<()> {
-        if from.unwrap_or(0) < 8 {
-            self.add_column_if_missing("token_usage", "fast_usage", "TEXT")?;
-            self.add_column_if_missing("sessions", "superseded_by", "INTEGER")?;
-        }
+    /// step is additive and idempotent so retained data is never lost. Returns
+    /// `true` when the heavy v8 → v9 FTS compression migration ran (signaling
+    /// `create_schema` to reclaim freed pages once via `VACUUM`).
+    fn migrate_schema(&self, from: Option<i64>) -> Result<bool> {
+        let from_ver = from.unwrap_or(0);
         // v4 → v5: provider awareness + additive retention metadata.
-        if from.unwrap_or(0) < 5 {
+        if from_ver < 5 {
             self.add_column_if_missing("sessions", "provider", "TEXT NOT NULL DEFAULT 'claude'")?;
             self.add_column_if_missing(
                 "sessions",
@@ -1027,11 +1210,9 @@ impl IndexStore {
                  CREATE INDEX IF NOT EXISTS idx_sessions_present  ON sessions(present_on_disk);",
             )?;
         }
-        // v5 → v6: record where each cost came from so the automatic reprice
-        // (see `maybe_reprice`) never overwrites a provider-supplied cost. Pi is
-        // the only provider that reports its own cost today, so flag its rows
-        // best-effort; everything else defaults to 'computed' and is repriceable.
-        if from.unwrap_or(0) < 6 {
+        // v5 → v6: record where each cost came from so automatic repricing never
+        // overwrites provider-supplied costs.
+        if from_ver < 6 {
             self.add_column_if_missing(
                 "token_usage",
                 "cost_source",
@@ -1043,16 +1224,235 @@ impl IndexStore {
                 [],
             )?;
         }
-        // v6 → v7: provider-scoped logical source keys. OpenClaw can emit a
-        // runtime trajectory before the canonical transcript is visible; this
-        // lets a later transcript reuse the same retained row instead of
-        // double-counting the session.
-        if from.unwrap_or(0) < 7 {
+        // v6 → v7: provider-scoped logical source keys.
+        if from_ver < 7 {
             self.add_column_if_missing("sessions", "source_key", "TEXT")?;
             self.conn.execute_batch(
                 "CREATE INDEX IF NOT EXISTS idx_sessions_source ON sessions(provider, source_key);",
             )?;
         }
+        if from_ver < 8 {
+            self.add_column_if_missing("token_usage", "fast_usage", "TEXT")?;
+            self.add_column_if_missing("sessions", "superseded_by", "INTEGER")?;
+        }
+        // v8 → v9: canonical project/worktree columns, missing indexes, and
+        // zstd-compressed `messages` table + contentless `messages_fts`.
+        let mut migrated_fts = false;
+        if from_ver < 9 {
+            self.add_column_if_missing("sessions", "raw_cwd", "TEXT")?;
+            self.add_column_if_missing("sessions", "worktree_name", "TEXT")?;
+            self.add_column_if_missing("sessions", "repo_remote", "TEXT")?;
+            self.conn.execute_batch(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_provider ON sessions(provider);
+                 CREATE INDEX IF NOT EXISTS idx_sessions_present  ON sessions(present_on_disk);
+                 CREATE INDEX IF NOT EXISTS idx_sessions_source   ON sessions(provider, source_key);
+                 CREATE INDEX IF NOT EXISTS idx_sessions_active_provider_ts
+                     ON sessions(superseded_by, provider, first_timestamp DESC);
+                 CREATE INDEX IF NOT EXISTS idx_sessions_activity_ts
+                     ON sessions(COALESCE(last_timestamp, first_timestamp));
+                 CREATE INDEX IF NOT EXISTS idx_token_usage_cost_source
+                     ON token_usage(cost_source);",
+            )?;
+            migrated_fts = self.migrate_messages_fts_v9()?;
+        }
+        Ok(migrated_fts)
+    }
+
+    /// Migrate legacy v1–v8 `messages_fts(session_id, message_type, content, timestamp)`
+    /// into zstd-compressed `messages` + contentless `messages_fts(content)` in
+    /// bounded chunks so even multi-GB databases migrate cleanly with low RAM.
+    fn migrate_messages_fts_v9(&self) -> Result<bool> {
+        let fts_sql: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'",
+                [],
+                |r| r.get(0),
+            )
+            .ok();
+
+        match fts_sql.as_deref() {
+            None => {
+                self.conn.execute_batch(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+                         content,
+                         content = '',
+                         contentless_delete = 1,
+                         tokenize = 'porter unicode61'
+                     );",
+                )?;
+                return Ok(false);
+            }
+            Some(sql) if !sql.contains("session_id") => {
+                // Already migrated to v9 contentless FTS5.
+                return Ok(false);
+            }
+            Some(_) => {}
+        }
+
+        // Migrate legacy rows in chunks inside a single transaction.
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute_batch(
+            "DROP TRIGGER IF EXISTS trg_messages_ad;
+             DELETE FROM messages;
+             DROP TABLE IF EXISTS messages_fts_v9;
+             CREATE VIRTUAL TABLE messages_fts_v9 USING fts5(
+                 content,
+                 content = '',
+                 contentless_delete = 1,
+                 tokenize = 'porter unicode61'
+             );",
+        )?;
+
+        const CHUNK: i64 = 25_000;
+        let mut last_rowid: i64 = 0;
+        loop {
+            let batch: Vec<(i64, i64, String, String, Option<i64>)> = {
+                let mut sel = tx.prepare_cached(
+                    "SELECT f.rowid, CAST(f.session_id AS INTEGER),
+                            COALESCE(f.message_type, 'assistant'),
+                            COALESCE(f.content, ''),
+                            CASE WHEN typeof(f.timestamp) = 'integer' THEN f.timestamp
+                                 WHEN typeof(f.timestamp) = 'text' AND f.timestamp GLOB '[0-9]*'
+                                      THEN CAST(f.timestamp AS INTEGER)
+                                 ELSE NULL END
+                     FROM messages_fts f
+                     WHERE f.rowid > ?
+                       AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = CAST(f.session_id AS INTEGER))
+                     ORDER BY f.rowid ASC
+                     LIMIT ?",
+                )?;
+                sel.query_map(params![last_rowid, CHUNK], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, Option<i64>>(4)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            if batch.is_empty() {
+                break;
+            }
+            last_rowid = batch.last().map(|r| r.0).unwrap_or(last_rowid);
+
+            let mut ins_msg = tx.prepare_cached(
+                "INSERT INTO messages (session_id, message_type, timestamp, content_zstd)
+                 VALUES (?, ?, ?, ?)",
+            )?;
+            let mut ins_fts =
+                tx.prepare_cached("INSERT INTO messages_fts_v9 (rowid, content) VALUES (?, ?)")?;
+            for (_, sid, msg_type, content, ts) in batch {
+                let blob = compress_message(&content)?;
+                ins_msg.execute(params![sid, encode_msg_type(&msg_type), ts, blob])?;
+                let new_id = tx.last_insert_rowid();
+                ins_fts.execute(params![new_id, content])?;
+            }
+        }
+
+        tx.execute_batch(
+            "DROP TABLE messages_fts;
+             ALTER TABLE messages_fts_v9 RENAME TO messages_fts;
+             INSERT INTO messages_fts(messages_fts) VALUES('optimize');",
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Normalize existing `sessions` rows through the 4-layer Git-first project
+    /// & worktree resolver in place, preserving `raw_cwd` and rolling worktrees
+    /// into their canonical repository root.
+    fn maybe_normalize_projects(&self) -> Result<()> {
+        let stored: i64 = self
+            .meta_get("project_normalization_revision")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        if stored >= PROJECT_NORMALIZATION_REVISION {
+            return Ok(());
+        }
+
+        let overrides = crate::config::source_config()
+            .map(|c| c.projects)
+            .unwrap_or_default();
+        let mut resolver = ProjectResolver::new(&overrides);
+
+        type ProjectNormRow = (i64, String, Option<String>, Option<String>, Option<String>);
+        let rows: Vec<ProjectNormRow> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT s.id,
+                        COALESCE(s.raw_cwd, s.project_name),
+                        s.project_name,
+                        s.repo_remote,
+                        (SELECT p.pr_repository FROM pr_links p
+                         WHERE p.session_rowid = s.id AND p.pr_repository != ''
+                         LIMIT 1)
+                 FROM sessions s",
+            )?;
+            stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+
+        // Pass 1: seed known canonical roots deterministically (prefer primary
+        // roots with highest session count and shortest paths so secondary
+        // clones or subdirectories never hijack `known_by_remote`).
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        for (_, raw_cwd, _, _, _) in &rows {
+            *counts.entry(raw_cwd.as_str()).or_insert(0) += 1;
+        }
+        let mut seed_order: Vec<usize> = (0..rows.len()).collect();
+        seed_order.sort_by(|&a, &b| {
+            let ca = counts.get(rows[a].1.as_str()).copied().unwrap_or(0);
+            let cb = counts.get(rows[b].1.as_str()).copied().unwrap_or(0);
+            cb.cmp(&ca)
+                .then_with(|| rows[a].1.len().cmp(&rows[b].1.len()))
+                .then_with(|| rows[a].1.cmp(&rows[b].1))
+        });
+        for idx in seed_order {
+            let (_, raw_cwd, _, repo_remote, pr_repo) = &rows[idx];
+            let hint = repo_remote.as_deref().or(pr_repo.as_deref());
+            resolver.register_known_root(raw_cwd, hint);
+        }
+
+        // Pass 2: resolve every row and update in one transaction.
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut upd = tx.prepare_cached(
+                "UPDATE sessions
+                 SET raw_cwd = ?, project_name = ?, worktree_name = ?, repo_remote = ?
+                 WHERE id = ?",
+            )?;
+            for (id, raw_cwd, current_project, repo_remote, pr_repo) in rows {
+                let hint = repo_remote.as_deref().or(pr_repo.as_deref());
+                let resolved = resolver.resolve(&raw_cwd, hint);
+                let new_project = if resolved.project_root.is_empty() {
+                    current_project.unwrap_or_default()
+                } else {
+                    resolved.project_root
+                };
+                upd.execute(params![
+                    resolved.raw_cwd,
+                    new_project,
+                    resolved.worktree_name,
+                    resolved.repo_remote,
+                    id,
+                ])?;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('project_normalization_revision', ?)",
+            params![PROJECT_NORMALIZATION_REVISION.to_string()],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1160,12 +1560,13 @@ impl IndexStore {
     }
 
     fn ensure_codex_fork_models_fresh(&self) -> Result<usize> {
-        let mut updated = 0usize;
-        if self.codex_fork_model_revision_is_stale() {
-            updated += self.backfill_codex_fork_parent_ids()?;
-            self.stamp_codex_fork_model_revision()?;
+        if !self.codex_fork_model_revision_is_stale() {
+            return Ok(0);
         }
+        let mut updated = 0usize;
+        updated += self.backfill_codex_fork_parent_ids()?;
         updated += self.inherit_codex_exec_wrapper_models()?;
+        self.stamp_codex_fork_model_revision()?;
         Ok(updated)
     }
 
@@ -1180,17 +1581,23 @@ impl IndexStore {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?
         };
-
-        let mut updated = 0usize;
-        for (id, file_path) in rows {
-            let Some(parent_id) = codex_forked_from_id_from_file(Path::new(&file_path))? else {
-                continue;
-            };
-            updated += self.conn.execute(
-                "UPDATE sessions SET parent_session_id = ? WHERE id = ?",
-                params![parent_id, id],
-            )?;
+        if rows.is_empty() {
+            return Ok(0);
         }
+
+        let tx = self.conn.unchecked_transaction()?;
+        let mut updated = 0usize;
+        {
+            let mut upd =
+                tx.prepare_cached("UPDATE sessions SET parent_session_id = ? WHERE id = ?")?;
+            for (id, file_path) in rows {
+                let Some(parent_id) = codex_forked_from_id_from_file(Path::new(&file_path))? else {
+                    continue;
+                };
+                updated += upd.execute(params![parent_id, id])?;
+            }
+        }
+        tx.commit()?;
         Ok(updated)
     }
 
@@ -1206,12 +1613,11 @@ impl IndexStore {
         let mut total = 0usize;
         for provider in providers {
             let provider_id = provider.id();
-            // Providers listed here derive their PR links at parse time; the
-            // backfill would wipe those rows and re-insert nothing.
-            if matches!(
-                provider_id,
-                "claude" | "openclaw" | "copilot" | "copilot-vscode"
-            ) || !self.pr_link_derivation_is_stale(provider_id)
+            // Only Codex and Pi have targeted PR-link backfill scanners; every
+            // other provider derives PR links at parse time, so allowlisting
+            // guarantees we never wipe another provider's parsed PR links.
+            if !matches!(provider_id, "codex" | "pi")
+                || !self.pr_link_derivation_is_stale(provider_id)
             {
                 continue;
             }
@@ -1290,11 +1696,11 @@ impl IndexStore {
     /// gone). Returns the number of rows updated.
     fn reprice_computed_costs(&self) -> Result<usize> {
         let tx = self.conn.unchecked_transaction()?;
-        type RepriceRow = (i64, Option<String>, i64, i64, i64, i64, Option<String>);
+        type RepriceRow = (i64, Option<String>, i64, i64, i64, i64, f64, Option<String>);
         let rows: Vec<RepriceRow> = {
             let mut stmt = tx.prepare(
                 "SELECT rowid, model, input_tokens, output_tokens,
-                        cache_creation_tokens, cache_read_tokens, fast_usage
+                        cache_creation_tokens, cache_read_tokens, cost_usd, fast_usage
                  FROM token_usage WHERE cost_source = 'computed'",
             )?;
             let mapped = stmt.query_map([], |r| {
@@ -1305,29 +1711,37 @@ impl IndexStore {
                     r.get::<_, i64>(3)?,
                     r.get::<_, i64>(4)?,
                     r.get::<_, i64>(5)?,
-                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, f64>(6)?,
+                    r.get::<_, Option<String>>(7)?,
                 ))
             })?;
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
         };
         let mut updated = 0usize;
         {
-            let mut upd = tx.prepare("UPDATE token_usage SET cost_usd = ? WHERE rowid = ?")?;
-            for (rowid, model, input, output, cache_w, cache_r, fast_json) in &rows {
+            let mut upd =
+                tx.prepare_cached("UPDATE token_usage SET cost_usd = ? WHERE rowid = ?")?;
+            for (rowid, model, input, output, cache_w, cache_r, old_cost, fast_json) in &rows {
                 let usage = crate::types::TokenUsage {
                     input_tokens: *input as u64,
                     output_tokens: *output as u64,
                     cache_creation_tokens: *cache_w as u64,
                     cache_read_tokens: *cache_r as u64,
                 };
-                let fast = fast_json
-                    .as_deref()
-                    .map(serde_json::from_str::<crate::types::TokenUsage>)
-                    .transpose()?
-                    .unwrap_or_default();
+                let fast = match fast_json.as_deref() {
+                    Some(s)
+                        if !s.is_empty()
+                            && s != "{\"input_tokens\":0,\"output_tokens\":0,\"cache_creation_tokens\":0,\"cache_read_tokens\":0}" =>
+                    {
+                        serde_json::from_str::<crate::types::TokenUsage>(s)?
+                    }
+                    _ => crate::types::TokenUsage::default(),
+                };
                 let cost = usage.cost_with_fast_usage(model.as_deref(), &fast);
-                upd.execute(params![cost, rowid])?;
-                updated += 1;
+                if !old_cost.is_finite() || (cost - *old_cost).abs() > 1e-12 {
+                    upd.execute(params![cost, rowid])?;
+                    updated += 1;
+                }
             }
         }
         tx.commit()?;
@@ -1338,16 +1752,23 @@ impl IndexStore {
     /// — it discards retained/archived data — and only `scriber index --force`
     /// calls it.
     pub fn force_rebuild(&mut self, providers: &[Provider]) -> Result<usize> {
-        self.conn
-            .execute_batch("DELETE FROM messages_fts; DELETE FROM sessions;")?;
+        self.conn.execute_batch(
+            "DELETE FROM messages_fts; DELETE FROM messages; DELETE FROM sessions;",
+        )?;
         self.conn.execute(
             "DELETE FROM meta
              WHERE key LIKE 'last_sync:%'
                 OR key LIKE 'sessions_root:%'
-                OR key LIKE 'pr_link_derivation_revision:%'",
+                OR key LIKE 'pr_link_derivation_revision:%'
+                OR key = 'project_normalization_revision'",
             [],
         )?;
-        self.sync(providers)
+        let count = self.sync(providers)?;
+        self.maybe_normalize_projects()?;
+        let _ = self
+            .conn
+            .execute_batch("INSERT INTO messages_fts(messages_fts) VALUES('optimize');");
+        Ok(count)
     }
 
     /// Run an incremental sync of every provider now (bypass staleness check).
@@ -1419,139 +1840,276 @@ impl IndexStore {
             .iter()
             .map(|f| f.path.to_string_lossy().into_owned())
             .collect();
-        let mut seen: HashSet<String> = HashSet::new();
+        let mut seen: HashSet<String> = HashSet::with_capacity(files.len());
         let now_secs = now_unix_secs() as i64;
         let mut indexed_count = 0usize;
         let mut reused_source_rows = HashSet::new();
 
-        let tx = self.conn.transaction()?;
+        // Phase A (no DB write lock held): fingerprint every discovered file,
+        // separating unchanged files that only need un-archiving from changed /
+        // new files that must be parsed.
+        struct ParseTask<'a> {
+            discovered: &'a crate::providers::DiscoveredFile,
+            path_str: String,
+            size: i64,
+            mtime: i64,
+        }
+        let mut unarchive_ids: Vec<i64> = Vec::new();
+        let mut parse_tasks: Vec<ParseTask<'_>> = Vec::new();
 
         for discovered in &files {
-            let file_path = &discovered.path;
-            let path_str = file_path.to_string_lossy().into_owned();
+            let path_str = discovered.path.to_string_lossy().into_owned();
             seen.insert(path_str.clone());
-
             let (size, mtime) = match provider.source_fingerprint(discovered) {
                 Ok(fingerprint) => fingerprint,
                 Err(_) => continue,
             };
-
-            let discovered_source_key = discovered.source_key.clone();
-            let prior = known.get(&path_str);
-            let mut reuse_id = match prior {
-                Some(k) if k.size == size && k.mtime == mtime && !rederive_provider_data => {
-                    // Unchanged on disk. If it was previously archived (file had
-                    // disappeared and came back byte-identical), un-archive it.
-                    if k.present == 0 {
-                        tx.execute(
-                            "UPDATE sessions
-                             SET present_on_disk = 1, archived_at = NULL, last_seen = ?
-                             WHERE id = ?",
-                            params![now_secs, k.id],
-                        )?;
-                    }
-                    continue;
-                }
-                // Changed: rebuild this session's derived rows in place, keeping
-                // the stable `sessions` rowid (and any retained metadata).
-                Some(k) => Some(k.id),
-                None => discovered_source_key
-                    .as_ref()
-                    .and_then(|key| known_by_source.get(key))
-                    .filter(|k| {
-                        !discovered_paths.contains(&k.file_path)
-                            && !reused_source_rows.contains(&k.id)
-                    })
-                    .map(|k| k.id),
-            };
-
-            let discovered_parent_session_id = discovered.parent_session_id.clone();
-            let mut entry = match provider.parse(discovered) {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-
-            if provider_id == "codex"
-                && prior.is_none()
-                && let Some(row_id) = reuse_id
+            if let Some(k) = known.get(&path_str)
+                && k.size == size
+                && k.mtime == mtime
+                && !rederive_provider_data
             {
-                let retained_tokens: i64 = tx.query_row(
-                    "SELECT COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0)
-                     FROM token_usage WHERE session_id = ?", [row_id], |r| r.get(0))?;
-                let parsed_tokens = if entry.model_usage.is_empty() {
-                    entry.usage.total_tokens()
-                } else {
-                    entry
-                        .model_usage
-                        .values()
-                        .map(|m| m.usage.total_tokens())
-                        .sum()
-                };
-                if parsed_tokens < retained_tokens as u64 {
-                    // A stale/partial import is another physical snapshot, not
-                    // a replacement for the more complete retained rollout.
-                    reuse_id = None;
+                if k.present == 0 {
+                    unarchive_ids.push(k.id);
+                }
+                continue;
+            }
+            parse_tasks.push(ParseTask {
+                discovered,
+                path_str,
+                size,
+                mtime,
+            });
+        }
+
+        // Phase B (parallel, bounded waves): parse changed/new files in waves of
+        // 256 using `std::thread::scope`, moving message strings (`std::mem::take`)
+        // instead of cloning so peak RAM stays small even on full rebuilds.
+        // Worker panics propagate as errors.
+        type ParsedMsg = (i64, Option<i64>, String, Vec<u8>);
+        type ParsedBatchItem = (
+            usize,
+            Result<(crate::providers::ProviderRecord, Vec<ParsedMsg>)>,
+        );
+        let parse_one = |discovered: &crate::providers::DiscoveredFile| -> Result<(crate::providers::ProviderRecord, Vec<ParsedMsg>)> {
+            let mut entry = provider.parse(discovered)?;
+            let raw_msgs = std::mem::take(&mut entry.messages);
+            let mut msgs = Vec::with_capacity(raw_msgs.len());
+            for m in raw_msgs {
+                let blob = compress_message(&m.content)?;
+                msgs.push((encode_msg_type(&m.msg_type), m.timestamp_ms, m.content, blob));
+            }
+            Ok((entry, msgs))
+        };
+
+        // Seed canonical project/worktree resolver with known non-worktree roots
+        // and user config overrides before writing.
+        let overrides = crate::config::source_config()
+            .map(|c| c.projects)
+            .unwrap_or_default();
+        let mut resolver = ProjectResolver::new(&overrides);
+        {
+            let mut stmt = self.conn.prepare(
+                "SELECT project_name, repo_remote
+                 FROM sessions
+                 WHERE worktree_name IS NULL
+                 GROUP BY project_name
+                 ORDER BY COUNT(*) DESC, LENGTH(project_name) ASC, project_name ASC",
+            )?;
+            let rows = stmt.query_map([], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+            })?;
+            for row in rows.flatten() {
+                resolver.register_known_root(&row.0, row.1.as_deref());
+            }
+        }
+
+        const WAVE_SIZE: usize = 256;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+
+        if !unarchive_ids.is_empty() {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE sessions
+                 SET present_on_disk = 1, archived_at = NULL, last_seen = ?
+                 WHERE id = ?",
+            )?;
+            for id in unarchive_ids {
+                stmt.execute(params![now_secs, id])?;
+            }
+        }
+
+        for (wave_offset, wave) in parse_tasks.chunks(WAVE_SIZE).enumerate() {
+            let base_idx = wave_offset * WAVE_SIZE;
+            let parsed_results: Vec<ParsedBatchItem> = if wave.len() <= 2 {
+                wave.iter()
+                    .enumerate()
+                    .map(|(i, task)| (base_idx + i, parse_one(task.discovered)))
+                    .collect()
+            } else {
+                let workers = std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(4)
+                    .min(8)
+                    .min(wave.len());
+                let next_idx = std::sync::atomic::AtomicUsize::new(0);
+                let mut all_out: Vec<ParsedBatchItem> = Vec::with_capacity(wave.len());
+                let mut worker_panicked = false;
+                std::thread::scope(|s| {
+                    let mut handles = Vec::with_capacity(workers);
+                    for _ in 0..workers {
+                        handles.push(s.spawn(|| {
+                            let mut local = Vec::new();
+                            loop {
+                                let i = next_idx.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if i >= wave.len() {
+                                    break;
+                                }
+                                local.push((base_idx + i, parse_one(wave[i].discovered)));
+                            }
+                            local
+                        }));
+                    }
+                    for h in handles {
+                        match h.join() {
+                            Ok(part) => all_out.extend(part),
+                            Err(_) => worker_panicked = true,
+                        }
+                    }
+                });
+                if worker_panicked {
+                    anyhow::bail!("parallel transcript parser worker panicked during sync");
+                }
+                all_out.sort_by_key(|(i, _)| *i);
+                all_out
+            };
+
+            // Pre-seed resolver with non-worktree entries from this wave so
+            // worktrees discovered in the same batch link immediately.
+            for (task_idx, parsed) in &parsed_results {
+                if let Ok((entry, _)) = parsed {
+                    let raw = if entry.project_display.is_empty() {
+                        &parse_tasks[*task_idx].discovered.project_display
+                    } else {
+                        &entry.project_display
+                    };
+                    resolver.register_known_root(raw, entry.repo_remote.as_deref());
                 }
             }
 
-            // Mutable transcripts can be temporarily incomplete while the harness
-            // writes them. Keep previously indexed rows until parsing succeeds.
-            if let Some(row_id) = reuse_id {
-                if prior.is_none()
-                    && let Some(k) = discovered_source_key
+            for (task_idx, parsed) in parsed_results {
+                let task = &parse_tasks[task_idx];
+                let discovered = task.discovered;
+                let file_path = &discovered.path;
+                let path_str = &task.path_str;
+                let size = task.size;
+                let mtime = task.mtime;
+
+                let Ok((mut entry, precompressed_msgs)) = parsed else {
+                    continue;
+                };
+
+                let discovered_source_key = discovered.source_key.clone();
+                let prior = known.get(path_str);
+                let mut reuse_id = match prior {
+                    Some(k) => Some(k.id),
+                    None => discovered_source_key
                         .as_ref()
                         .and_then(|key| known_by_source.get(key))
+                        .filter(|k| {
+                            !discovered_paths.contains(&k.file_path)
+                                && !reused_source_rows.contains(&k.id)
+                        })
+                        .map(|k| k.id),
+                };
+
+                let discovered_parent_session_id = discovered.parent_session_id.clone();
+
+                if provider_id == "codex"
+                    && prior.is_none()
+                    && let Some(row_id) = reuse_id
                 {
-                    seen.insert(k.file_path.clone());
+                    let retained_tokens: i64 = tx.query_row(
+                    "SELECT COALESCE(SUM(input_tokens + output_tokens + cache_creation_tokens + cache_read_tokens), 0)
+                     FROM token_usage WHERE session_id = ?", [row_id], |r| r.get(0))?;
+                    let parsed_tokens = if entry.model_usage.is_empty() {
+                        entry.usage.total_tokens()
+                    } else {
+                        entry
+                            .model_usage
+                            .values()
+                            .map(|m| m.usage.total_tokens())
+                            .sum()
+                    };
+                    if parsed_tokens < retained_tokens as u64 {
+                        reuse_id = None;
+                    }
                 }
-                reused_source_rows.insert(row_id);
-                delete_session_derived(&tx, row_id)?;
-            }
 
-            // The enumerator's path-derived project is the default; a provider
-            // that reads the project from the transcript itself (Codex stores
-            // its cwd in `session_meta`) overrides it.
-            let embedded_project_is_stale = provider_id == "claude"
-                && !entry.project_display.is_empty()
-                && !Path::new(&entry.project_display).exists()
-                && Path::new(&discovered.project_display).exists();
-            let project_display = if entry.project_display.is_empty() || embedded_project_is_stale {
-                discovered.project_display.clone()
-            } else {
-                entry.project_display.clone()
-            };
+                if let Some(row_id) = reuse_id {
+                    if prior.is_none()
+                        && let Some(k) = discovered_source_key
+                            .as_ref()
+                            .and_then(|key| known_by_source.get(key))
+                    {
+                        seen.insert(k.file_path.clone());
+                    }
+                    reused_source_rows.insert(row_id);
+                    delete_session_derived(&tx, row_id)?;
+                }
 
-            // Fall back to file stem when the transcript lacks a session id
-            if entry.session_id.is_none() {
-                entry.session_id = file_path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned());
-            }
-            let source_key = entry.source_key.or(discovered_source_key);
-            let parent_session_id = entry.parent_session_id.or(discovered_parent_session_id);
+                let embedded_project_is_stale = provider_id == "claude"
+                    && !entry.project_display.is_empty()
+                    && !Path::new(&entry.project_display).exists()
+                    && Path::new(&discovered.project_display).exists();
+                let raw_project = if entry.project_display.is_empty() || embedded_project_is_stale {
+                    discovered.project_display.clone()
+                } else {
+                    entry.project_display.clone()
+                };
+                let pr_repo_hint = entry
+                    .pr_links
+                    .iter()
+                    .find(|(_, _, repo, _)| !repo.is_empty())
+                    .map(|(_, _, repo, _)| repo.as_str());
+                let repo_hint = entry.repo_remote.as_deref().or(pr_repo_hint);
+                let resolved_proj = resolver.resolve(&raw_project, repo_hint);
+                let project_display = if resolved_proj.project_root.is_empty() {
+                    raw_project.clone()
+                } else {
+                    resolved_proj.project_root
+                };
 
-            // A transcript living in the provider's archive location is indexed
-            // but stamped archived from the start.
-            let archived_at: Option<i64> = if discovered.archived {
-                Some(now_secs)
-            } else {
-                None
-            };
+                if entry.session_id.is_none() {
+                    entry.session_id = file_path
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned());
+                }
+                let source_key = entry.source_key.or(discovered_source_key);
+                let parent_session_id = entry.parent_session_id.or(discovered_parent_session_id);
 
-            let first_ts = entry.first_timestamp.map(|d| d.timestamp_millis());
-            let last_ts = entry.last_timestamp.map(|d| d.timestamp_millis());
-            let session_model = session_model_label(entry.model.as_deref(), &entry.model_usage);
+                let archived_at: Option<i64> = if discovered.archived {
+                    Some(now_secs)
+                } else {
+                    None
+                };
 
-            let row_id = if let Some(old_id) = reuse_id {
-                tx.execute(
+                let first_ts = entry.first_timestamp.map(|d| d.timestamp_millis());
+                let last_ts = entry.last_timestamp.map(|d| d.timestamp_millis());
+                let session_model = session_model_label(entry.model.as_deref(), &entry.model_usage);
+
+                let row_id = if let Some(old_id) = reuse_id {
+                    let mut stmt = tx.prepare_cached(
                     r#"UPDATE sessions SET
                            project_name = ?, file_size = ?, file_mtime = ?, session_id = ?,
                            parent_session_id = ?, first_timestamp = ?, last_timestamp = ?,
                            duration_ms = ?, message_count = ?, model = ?, indexed_at = ?,
                            provider = ?, present_on_disk = 1, archived_at = ?, last_seen = ?, extras = ?,
-                           source_key = ?, file_path = ?
+                           source_key = ?, file_path = ?, raw_cwd = ?, worktree_name = ?, repo_remote = ?
                        WHERE id = ?"#,
-                    params![
+                )?;
+                    stmt.execute(params![
                         project_display,
                         size,
                         mtime,
@@ -1569,18 +2127,22 @@ impl IndexStore {
                         entry.extras,
                         source_key,
                         path_str,
+                        resolved_proj.raw_cwd,
+                        resolved_proj.worktree_name,
+                        resolved_proj.repo_remote,
                         old_id,
-                    ],
-                )?;
-                old_id
-            } else {
-                tx.execute(
+                    ])?;
+                    old_id
+                } else {
+                    let mut stmt = tx.prepare_cached(
                     r#"INSERT INTO sessions
                        (project_name, file_path, file_size, file_mtime, session_id, parent_session_id,
                         first_timestamp, last_timestamp, duration_ms, message_count, model, indexed_at,
-                        provider, present_on_disk, archived_at, last_seen, extras, source_key)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)"#,
-                    params![
+                        provider, present_on_disk, archived_at, last_seen, extras, source_key,
+                        raw_cwd, worktree_name, repo_remote)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)"#,
+                )?;
+                    stmt.execute(params![
                         project_display,
                         path_str,
                         size,
@@ -1598,26 +2160,29 @@ impl IndexStore {
                         now_secs,
                         entry.extras,
                         source_key,
-                    ],
-                )?;
-                tx.last_insert_rowid()
-            };
-
-            if entry.model_usage.is_empty() && entry.usage.total_tokens() > 0 {
-                let (cost, cost_source) = match entry.embedded_cost {
-                    Some(c) => (c, "provider"),
-                    None => (
-                        entry.usage.cost_for_model(entry.model.as_deref()),
-                        "computed",
-                    ),
+                        resolved_proj.raw_cwd,
+                        resolved_proj.worktree_name,
+                        resolved_proj.repo_remote,
+                    ])?;
+                    tx.last_insert_rowid()
                 };
-                tx.execute(
-                    r#"INSERT INTO token_usage
+
+                if entry.model_usage.is_empty() && entry.usage.total_tokens() > 0 {
+                    let (cost, cost_source) = match entry.embedded_cost {
+                        Some(c) => (c, "provider"),
+                        None => (
+                            entry.usage.cost_for_model(entry.model.as_deref()),
+                            "computed",
+                        ),
+                    };
+                    let mut stmt = tx.prepare_cached(
+                        r#"INSERT INTO token_usage
                        (session_id, model, assistant_message_count, input_tokens, output_tokens,
                         cache_creation_tokens, cache_read_tokens, cost_usd,
                         inference_geo, speed, service_tier, iterations, cost_source)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-                    params![
+                    )?;
+                    stmt.execute(params![
                         row_id,
                         entry.model,
                         0i64,
@@ -1631,48 +2196,47 @@ impl IndexStore {
                         entry.service_tier,
                         entry.iterations as i64,
                         cost_source,
-                    ],
-                )?;
-            } else if !entry.model_usage.is_empty() {
-                // Some providers (VS Code Copilot Chat) store no token counts
-                // at all. When the whole session is token-less, keep its
-                // per-model rows anyway — at zero tokens / $0 — so `--model`
-                // filtering and `scriber models` still see those sessions. In
-                // sessions that DO have usage, zero-token model entries stay
-                // noise and are skipped as before.
-                let session_total_tokens: u64 = entry.usage.total_tokens()
-                    + entry
-                        .model_usage
-                        .values()
-                        .map(|u| u.usage.total_tokens())
-                        .sum::<u64>();
-                for (model, usage) in &entry.model_usage {
-                    if usage.usage.total_tokens() == 0
-                        && (session_total_tokens > 0 || model.is_empty())
-                    {
-                        continue;
-                    }
-                    let model_opt = if model.is_empty() {
-                        None
-                    } else {
-                        Some(model.as_str())
-                    };
-                    let (cost, cost_source) = match usage.embedded_cost {
-                        Some(c) => (c, "provider"),
-                        None => (
-                            usage
-                                .usage
-                                .cost_with_fast_usage(model_opt, &usage.fast_usage),
-                            "computed",
-                        ),
-                    };
-                    tx.execute(
+                    ])?;
+                } else if !entry.model_usage.is_empty() {
+                    let session_total_tokens: u64 = entry.usage.total_tokens()
+                        + entry
+                            .model_usage
+                            .values()
+                            .map(|u| u.usage.total_tokens())
+                            .sum::<u64>();
+                    let mut stmt = tx.prepare_cached(
                         r#"INSERT INTO token_usage
-                           (session_id, model, assistant_message_count, input_tokens, output_tokens,
-                            cache_creation_tokens, cache_read_tokens, cost_usd,
-                            inference_geo, speed, service_tier, iterations, cost_source, fast_usage)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
-                        params![
+                       (session_id, model, assistant_message_count, input_tokens, output_tokens,
+                        cache_creation_tokens, cache_read_tokens, cost_usd,
+                        inference_geo, speed, service_tier, iterations, cost_source, fast_usage)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                    )?;
+                    for (model, usage) in &entry.model_usage {
+                        if usage.usage.total_tokens() == 0
+                            && (session_total_tokens > 0 || model.is_empty())
+                        {
+                            continue;
+                        }
+                        let model_opt = if model.is_empty() {
+                            None
+                        } else {
+                            Some(model.as_str())
+                        };
+                        let (cost, cost_source) = match usage.embedded_cost {
+                            Some(c) => (c, "provider"),
+                            None => (
+                                usage
+                                    .usage
+                                    .cost_with_fast_usage(model_opt, &usage.fast_usage),
+                                "computed",
+                            ),
+                        };
+                        let fast_json = if usage.fast_usage.total_tokens() == 0 {
+                            None
+                        } else {
+                            Some(serde_json::to_string(&usage.fast_usage)?)
+                        };
+                        stmt.execute(params![
                             row_id,
                             model_opt,
                             usage.assistant_message_count as i64,
@@ -1686,104 +2250,128 @@ impl IndexStore {
                             join_strings(&usage.service_tiers),
                             usage.iterations as i64,
                             cost_source,
-                            serde_json::to_string(&usage.fast_usage)?,
-                        ],
-                    )?;
+                            fast_json,
+                        ])?;
+                    }
                 }
-            }
 
-            let mut tool_counts: HashMap<String, i64> = HashMap::new();
-            for name in &entry.tool_names {
-                *tool_counts.entry(name.clone()).or_insert(0) += 1;
-            }
-            for (tool_name, count) in &tool_counts {
-                tx.execute(
-                    "INSERT INTO tool_calls (session_id, tool_name, count) VALUES (?, ?, ?)",
-                    params![row_id, tool_name, count],
-                )?;
-            }
+                if !entry.tool_names.is_empty() {
+                    let mut tool_counts: HashMap<&str, i64> = HashMap::new();
+                    for name in &entry.tool_names {
+                        *tool_counts.entry(name.as_str()).or_insert(0) += 1;
+                    }
+                    let mut stmt = tx.prepare_cached(
+                        "INSERT INTO tool_calls (session_id, tool_name, count) VALUES (?, ?, ?)",
+                    )?;
+                    for (tool_name, count) in tool_counts {
+                        stmt.execute(params![row_id, tool_name, count])?;
+                    }
+                }
 
-            for (i, (dur, ts)) in entry.turn_durations.iter().enumerate() {
-                tx.execute(
+                if !entry.turn_durations.is_empty() {
+                    let mut stmt = tx.prepare_cached(
                     "INSERT INTO turn_durations (session_rowid, turn_number, duration_ms, timestamp) VALUES (?, ?, ?, ?)",
-                    params![row_id, (i + 1) as i64, *dur as i64, ts],
                 )?;
-            }
+                    for (i, (dur, ts)) in entry.turn_durations.iter().enumerate() {
+                        stmt.execute(params![row_id, (i + 1) as i64, *dur as i64, ts])?;
+                    }
+                }
 
-            for (pr_num, url, repo, ts) in &entry.pr_links {
-                tx.execute(
+                if !entry.pr_links.is_empty() {
+                    let mut stmt = tx.prepare_cached(
                     "INSERT INTO pr_links (session_rowid, pr_number, pr_url, pr_repository, timestamp) VALUES (?, ?, ?, ?, ?)",
-                    params![row_id, pr_num, url, repo, ts],
                 )?;
-            }
+                    for (pr_num, url, repo, ts) in &entry.pr_links {
+                        stmt.execute(params![row_id, pr_num, url, repo, ts])?;
+                    }
+                }
 
-            for fp in &entry.file_paths_modified {
-                tx.execute(
+                if !entry.file_paths_modified.is_empty() {
+                    let mut stmt = tx.prepare_cached(
                     "INSERT INTO file_modifications (session_rowid, file_path, is_snapshot_update) VALUES (?, ?, 1)",
-                    params![row_id, fp],
                 )?;
-            }
+                    for fp in &entry.file_paths_modified {
+                        stmt.execute(params![row_id, fp])?;
+                    }
+                }
 
-            if entry.thinking_block_count > 0 {
-                tx.execute(
-                    "INSERT INTO thinking_usage (session_rowid, thinking_blocks, thinking_tokens) VALUES (?, ?, NULL)",
-                    params![row_id, entry.thinking_block_count as i64],
+                if entry.thinking_block_count > 0 || entry.thinking_tokens.is_some() {
+                    let mut stmt = tx.prepare_cached(
+                    "INSERT INTO thinking_usage (session_rowid, thinking_blocks, thinking_tokens) VALUES (?, ?, ?)",
                 )?;
-            }
+                    stmt.execute(params![
+                        row_id,
+                        entry.thinking_block_count as i64,
+                        entry.thinking_tokens.map(|t| t as i64),
+                    ])?;
+                }
 
-            for (reason, count) in &entry.stop_reason_counts {
-                tx.execute(
+                if !entry.stop_reason_counts.is_empty() {
+                    let mut stmt = tx.prepare_cached(
                     "INSERT INTO stop_reasons (session_rowid, stop_reason, count) VALUES (?, ?, ?)",
-                    params![row_id, reason, *count as i64],
                 )?;
-            }
+                    for (reason, count) in &entry.stop_reason_counts {
+                        stmt.execute(params![row_id, reason, *count as i64])?;
+                    }
+                }
 
-            for (filename, mime) in &entry.attachments {
-                tx.execute(
+                if !entry.attachments.is_empty() {
+                    let mut stmt = tx.prepare_cached(
                     "INSERT INTO attachments (session_rowid, filename, mime_type) VALUES (?, ?, ?)",
-                    params![row_id, filename, mime],
                 )?;
-            }
+                    for (filename, mime) in &entry.attachments {
+                        stmt.execute(params![row_id, filename, mime])?;
+                    }
+                }
 
-            for (mode, ts) in &entry.permission_modes {
-                tx.execute(
+                if !entry.permission_modes.is_empty() {
+                    let mut stmt = tx.prepare_cached(
                     "INSERT INTO permission_changes (session_rowid, mode, timestamp) VALUES (?, ?, ?)",
-                    params![row_id, mode, ts],
                 )?;
-            }
+                    for (mode, ts) in &entry.permission_modes {
+                        stmt.execute(params![row_id, mode, ts])?;
+                    }
+                }
 
-            for msg in &entry.messages {
-                tx.execute(
-                    "INSERT INTO messages_fts (session_id, message_type, content, timestamp) VALUES (?, ?, ?, ?)",
-                    params![row_id, msg.msg_type, msg.content, msg.timestamp_ms],
-                )?;
-            }
+                if !precompressed_msgs.is_empty() {
+                    let mut ins_msg = tx.prepare_cached(
+                        "INSERT INTO messages (session_id, message_type, timestamp, content_zstd)
+                     VALUES (?, ?, ?, ?)",
+                    )?;
+                    let mut ins_fts = tx.prepare_cached(
+                        "INSERT INTO messages_fts (rowid, content) VALUES (?, ?)",
+                    )?;
+                    for (msg_type, ts, content, blob) in precompressed_msgs {
+                        ins_msg.execute(params![row_id, msg_type, ts, blob])?;
+                        let msg_id = tx.last_insert_rowid();
+                        ins_fts.execute(params![msg_id, content])?;
+                    }
+                }
 
-            indexed_count += 1;
+                indexed_count += 1;
+            }
         }
 
-        // Soft-delete entries whose source file is gone. The index is additive:
-        // archived/deleted sessions are RETAINED (their derived rows and FTS
-        // content stay) and merely flagged, so historical usage never vanishes
-        // when a transcript is cleaned off disk. `scriber index --force` is the
-        // only path that actually discards retained data.
-        for (path, k) in &known {
-            if rederive_claude_project_paths
-                && !seen.contains(path)
-                && let Some(project) = claude_project_from_stored_path(provider.root_dir(), path)
-            {
-                tx.execute(
-                    "UPDATE sessions SET project_name = ? WHERE id = ?",
-                    params![project, k.id],
-                )?;
-            }
-            if !seen.contains(path) && k.present == 1 {
-                tx.execute(
-                    "UPDATE sessions
-                     SET present_on_disk = 0, archived_at = COALESCE(archived_at, ?)
-                     WHERE id = ?",
-                    params![now_secs, k.id],
-                )?;
+        // Soft-delete entries whose source file is gone.
+        {
+            let mut upd_proj =
+                tx.prepare_cached("UPDATE sessions SET project_name = ? WHERE id = ?")?;
+            let mut upd_soft = tx.prepare_cached(
+                "UPDATE sessions
+                 SET present_on_disk = 0, archived_at = COALESCE(archived_at, ?)
+                 WHERE id = ?",
+            )?;
+            for (path, k) in &known {
+                if rederive_claude_project_paths
+                    && !seen.contains(path)
+                    && let Some(project) =
+                        claude_project_from_stored_path(provider.root_dir(), path)
+                {
+                    upd_proj.execute(params![project, k.id])?;
+                }
+                if !seen.contains(path) && k.present == 1 {
+                    upd_soft.execute(params![now_secs, k.id])?;
+                }
             }
         }
 
@@ -2202,22 +2790,49 @@ impl IndexStore {
     }
 
     pub fn search_fts(&self, opts: SearchFtsOptions<'_>) -> Result<Vec<SearchHit>> {
+        self.search_fts_inner(opts, false)
+    }
+
+    /// Full-text search with optional case-sensitive post-filtering across ALL
+    /// indexed providers (using the decompressed `messages` table directly).
+    pub fn search_fts_case_sensitive(&self, opts: SearchFtsOptions<'_>) -> Result<Vec<SearchHit>> {
+        self.search_fts_inner(opts, true)
+    }
+
+    fn search_fts_inner(
+        &self,
+        opts: SearchFtsOptions<'_>,
+        case_sensitive: bool,
+    ) -> Result<Vec<SearchHit>> {
         let fts_query = fts_escape(opts.query);
+        if fts_query.is_empty() {
+            return Ok(Vec::new());
+        }
         let fp = opt_like(opts.project_filter);
-        let role = opt_like(opts.role_filter);
+        let role_code: SqlValue = match opts.role_filter.map(|r| r.trim().to_ascii_lowercase()) {
+            Some(ref r) if r == "user" => SqlValue::Integer(MSG_TYPE_USER),
+            Some(ref r) if r == "assistant" => SqlValue::Integer(MSG_TYPE_ASSISTANT),
+            Some(_) => SqlValue::Integer(-1),
+            None => SqlValue::Null,
+        };
         let tool = opt_like(opts.tool_filter);
         let file = opt_like(opts.file_filter);
         let pr = opt_like(opts.pr_filter);
         let (pred, pred_params) = opts.filter.sql_predicates("s");
+        // For case-sensitive search, stream BM25-ranked candidates without a
+        // small SQL LIMIT so common words (e.g. `Error` vs `error`) never miss
+        // exact matches; the Rust loop breaks immediately once `opts.limit` hits
+        // are collected.
+        let limit_clause = if case_sensitive { "" } else { " LIMIT ?" };
         let sql = format!(
-            r#"SELECT s.id, f.rowid, s.provider, s.project_name, s.session_id, f.timestamp, f.message_type,
-                      snippet(messages_fts, 2, '[[', ']]', '...', 20),
-                      bm25(messages_fts)
-               FROM messages_fts f
-               JOIN sessions s ON s.id = f.session_id
+            r#"SELECT s.id, m.id, s.provider, s.project_name, s.session_id, m.timestamp,
+                      m.message_type, m.content_zstd, bm25(messages_fts)
+               FROM messages_fts
+               JOIN messages m ON m.id = messages_fts.rowid
+               JOIN sessions s ON s.id = m.session_id
                WHERE messages_fts MATCH ?
-                 AND (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ?)
-                 AND (? IS NULL OR f.message_type LIKE ?)
+                 AND (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ? OR COALESCE(s.raw_cwd, '') LIKE ?)
+                 AND (? IS NULL OR m.message_type = ?)
                  AND (? IS NULL OR EXISTS (
                        SELECT 1 FROM tool_calls tc
                        WHERE tc.session_id = s.id AND tc.tool_name LIKE ?
@@ -2231,16 +2846,16 @@ impl IndexStore {
                        WHERE pl.session_rowid = s.id
                          AND (pl.pr_url LIKE ? OR pl.pr_repository LIKE ? OR CAST(pl.pr_number AS TEXT) LIKE ?)
                  )){pred}
-               ORDER BY bm25(messages_fts)
-               LIMIT ?"#
+               ORDER BY bm25(messages_fts){limit_clause}"#
         );
         let mut binds: Vec<SqlValue> = vec![
             SqlValue::Text(fts_query),
             fp.clone(),
             fp.clone(),
+            fp.clone(),
             fp,
-            role.clone(),
-            role,
+            role_code.clone(),
+            role_code,
             tool.clone(),
             tool,
             file.clone(),
@@ -2251,24 +2866,60 @@ impl IndexStore {
             pr,
         ];
         binds.extend(pred_params);
-        binds.push(SqlValue::Integer(opts.limit as i64));
+        if !case_sensitive {
+            binds.push(SqlValue::Integer(opts.limit as i64));
+        }
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(binds), |row| {
-            Ok(SearchHit {
-                session_rowid: row.get(0)?,
-                message_rowid: row.get(1)?,
-                provider: row.get(2)?,
-                project_name: row.get(3)?,
-                session_id: row.get(4)?,
-                message_timestamp_ms: row.get(5)?,
-                message_type: row.get(6)?,
-                snippet: row.get(7)?,
-                rank: row.get(8)?,
+            let msg_type_code: i64 = row.get(6)?;
+            let blob: Vec<u8> = row.get(7)?;
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<i64>>(5)?,
+                decode_msg_type(msg_type_code).to_string(),
+                blob,
+                row.get::<_, f64>(8)?,
+            ))
+        })?;
+        let mut hits = Vec::new();
+        for row in rows {
+            let (
+                session_rowid,
+                message_rowid,
+                provider,
+                project_name,
+                session_id,
+                message_timestamp_ms,
+                message_type,
+                blob,
+                rank,
+            ) = row?;
+            let content = decompress_message(&blob);
+            if case_sensitive && !content.contains(opts.query) {
+                continue;
+            }
+            let snippet = build_snippet(&content, opts.query, 20, case_sensitive);
+            hits.push(SearchHit {
+                session_rowid,
+                message_rowid,
+                provider,
+                project_name,
+                session_id,
+                message_timestamp_ms,
+                message_type,
+                snippet,
+                rank,
                 context_before: Vec::new(),
                 context_after: Vec::new(),
-            })
-        })?;
-        let mut hits = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+            });
+            if hits.len() >= opts.limit {
+                break;
+            }
+        }
         if opts.context > 0 {
             for hit in &mut hits {
                 hit.context_before =
@@ -2287,20 +2938,26 @@ impl IndexStore {
         limit: usize,
         before: bool,
     ) -> Result<Vec<SearchContextMessage>> {
-        let comparator = if before { "<" } else { ">" };
-        let direction = if before { "DESC" } else { "ASC" };
-        let sql = format!(
-            r#"SELECT message_type, content, timestamp
-               FROM messages_fts
-               WHERE session_id = ? AND rowid {comparator} ?
-               ORDER BY rowid {direction}
-               LIMIT ?"#
-        );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let sql = if before {
+            "SELECT message_type, content_zstd, timestamp
+             FROM messages
+             WHERE session_id = ? AND id < ?
+             ORDER BY id DESC
+             LIMIT ?"
+        } else {
+            "SELECT message_type, content_zstd, timestamp
+             FROM messages
+             WHERE session_id = ? AND id > ?
+             ORDER BY id ASC
+             LIMIT ?"
+        };
+        let mut stmt = self.conn.prepare_cached(sql)?;
         let rows = stmt.query_map(params![session_rowid, message_rowid, limit as i64], |row| {
+            let code: i64 = row.get(0)?;
+            let blob: Vec<u8> = row.get(1)?;
             Ok(SearchContextMessage {
-                message_type: row.get(0)?,
-                content: row.get(1)?,
+                message_type: decode_msg_type(code).to_string(),
+                content: decompress_message(&blob),
                 timestamp_ms: row.get(2)?,
             })
         })?;
@@ -2309,6 +2966,274 @@ impl IndexStore {
             out.reverse();
         }
         Ok(out)
+    }
+
+    /// Retrieve all stored messages for a session (enables exporting retained
+    /// off-disk sessions whose original transcript file is gone).
+    pub fn query_session_messages(&self, session_rowid: i64) -> Result<Vec<StoredMessage>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT message_type, content_zstd, timestamp
+             FROM messages
+             WHERE session_id = ?
+             ORDER BY id ASC",
+        )?;
+        let rows = stmt.query_map(params![session_rowid], |row| {
+            let code: i64 = row.get(0)?;
+            let blob: Vec<u8> = row.get(1)?;
+            Ok(StoredMessage {
+                message_type: decode_msg_type(code).to_string(),
+                content: decompress_message(&blob),
+                timestamp_ms: row.get(2)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
+    }
+
+    /// Fast 1-query spend & session-count aggregate (avoids running the 13-query
+    /// `query_summary` when only totals are needed, e.g. `budget`).
+    pub fn query_spend_totals(
+        &self,
+        project_filter: Option<&str>,
+        filter: &ResolvedFilter,
+    ) -> Result<SpendTotals> {
+        let fp = opt_like(project_filter);
+        let (pred, pred_params) = filter.sql_predicates("s");
+        let sql = format!(
+            r#"{LOGICAL_USAGE_CTE},
+               filtered AS (
+                   SELECT s.id,
+                          s.provider || char(31) || s.project_name || char(31)
+                          || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path) AS logical_key,
+                          s.usage_rank
+                   FROM ranked_usage_sessions s
+                   WHERE (? IS NULL OR s.project_name LIKE ? OR s.file_path LIKE ?){pred}
+               )
+               SELECT COUNT(DISTINCT f.logical_key),
+                      COALESCE(SUM(CASE WHEN f.usage_rank = 1 THEN t.cost_usd ELSE 0 END), 0.0)
+               FROM filtered f
+               LEFT JOIN token_usage t ON t.session_id = f.id"#
+        );
+        let mut binds = vec![fp.clone(), fp.clone(), fp];
+        binds.extend(pred_params);
+        self.conn
+            .query_row(&sql, params_from_iter(binds), |r| {
+                Ok(SpendTotals {
+                    total_sessions: r.get(0)?,
+                    total_cost: r.get(1)?,
+                })
+            })
+            .map_err(Into::into)
+    }
+
+    /// Canonical projects overview rolling up all worktrees, subdirectories,
+    /// and providers belonging to each base repository.
+    pub fn query_projects(
+        &self,
+        project_filter: Option<&str>,
+        filter: &ResolvedFilter,
+        limit: usize,
+    ) -> Result<Vec<ProjectSummaryRow>> {
+        let fp = opt_like(project_filter);
+        let (pred, pred_params) = filter.sql_predicates("s");
+        let sql = format!(
+            r#"{LOGICAL_USAGE_CTE},
+               filtered AS (
+                   SELECT s.id,
+                          s.provider,
+                          s.project_name,
+                          COALESCE(NULLIF(s.raw_cwd, ''), s.project_name) AS raw_cwd,
+                          s.worktree_name,
+                          s.repo_remote,
+                          COALESCE(s.last_timestamp, s.first_timestamp) AS activity_ts,
+                          s.usage_rank,
+                          s.provider || char(31) || s.project_name || char(31)
+                          || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path) AS logical_key
+                   FROM ranked_usage_sessions s
+                   WHERE (? IS NULL OR s.project_name LIKE ? OR COALESCE(s.raw_cwd, '') LIKE ? OR COALESCE(s.repo_remote, '') LIKE ?){pred}
+               ),
+               usage_by_session AS (
+                   SELECT session_id,
+                          SUM(input_tokens) AS input_tokens,
+                          SUM(output_tokens) AS output_tokens,
+                          SUM(cache_creation_tokens) AS cache_creation_tokens,
+                          SUM(cache_read_tokens) AS cache_read_tokens,
+                          SUM(cost_usd) AS cost_usd,
+                          GROUP_CONCAT(DISTINCT model) AS models
+                   FROM token_usage
+                   WHERE session_id IN (SELECT id FROM filtered WHERE usage_rank = 1)
+                   GROUP BY session_id
+               )
+               SELECT f.project_name,
+                      f.raw_cwd,
+                      f.worktree_name,
+                      f.repo_remote,
+                      f.provider,
+                      f.logical_key,
+                      f.activity_ts,
+                      COALESCE(u.input_tokens, 0),
+                      COALESCE(u.output_tokens, 0),
+                      COALESCE(u.cache_creation_tokens, 0),
+                      COALESCE(u.cache_read_tokens, 0),
+                      COALESCE(u.cost_usd, 0.0),
+                      u.models
+               FROM filtered f
+               LEFT JOIN usage_by_session u ON u.session_id = f.id AND f.usage_rank = 1"#
+        );
+        let mut binds = vec![fp.clone(), fp.clone(), fp.clone(), fp];
+        binds.extend(pred_params);
+
+        struct WtAcc {
+            raw_cwd: String,
+            keys: HashSet<String>,
+            cost_usd: f64,
+            last_ts: Option<i64>,
+        }
+        struct ProjAcc {
+            repo_remote: Option<String>,
+            keys: HashSet<String>,
+            providers: BTreeSet<String>,
+            models: BTreeSet<String>,
+            worktrees: BTreeMap<String, WtAcc>,
+            input_tokens: i64,
+            output_tokens: i64,
+            cache_creation_tokens: i64,
+            cache_read_tokens: i64,
+            cost_usd: f64,
+            last_ts: Option<i64>,
+        }
+
+        let mut by_project: HashMap<String, ProjAcc> = HashMap::new();
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(binds), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, Option<i64>>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, i64>(10)?,
+                r.get::<_, f64>(11)?,
+                r.get::<_, Option<String>>(12)?,
+            ))
+        })?;
+        for row in rows {
+            let (
+                project,
+                raw_cwd,
+                wt_name,
+                repo_remote,
+                provider,
+                logical_key,
+                activity_ts,
+                inp,
+                out,
+                cw,
+                cr,
+                cost,
+                models_raw,
+            ) = row?;
+            let acc = by_project.entry(project).or_insert_with(|| ProjAcc {
+                repo_remote: None,
+                keys: HashSet::new(),
+                providers: BTreeSet::new(),
+                models: BTreeSet::new(),
+                worktrees: BTreeMap::new(),
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_creation_tokens: 0,
+                cache_read_tokens: 0,
+                cost_usd: 0.0,
+                last_ts: None,
+            });
+            if acc.repo_remote.is_none() && repo_remote.is_some() {
+                acc.repo_remote = repo_remote;
+            }
+            acc.keys.insert(logical_key.clone());
+            acc.providers.insert(provider);
+            for m in model_families_from_concat(models_raw.as_deref()) {
+                acc.models.insert(m);
+            }
+            acc.input_tokens += inp;
+            acc.output_tokens += out;
+            acc.cache_creation_tokens += cw;
+            acc.cache_read_tokens += cr;
+            acc.cost_usd += cost;
+            if let Some(ts) = activity_ts {
+                acc.last_ts = Some(acc.last_ts.map_or(ts, |prev| prev.max(ts)));
+            }
+            if let Some(wt) = wt_name.filter(|s| !s.is_empty()) {
+                let w = acc.worktrees.entry(wt).or_insert_with(|| WtAcc {
+                    raw_cwd: raw_cwd.clone(),
+                    keys: HashSet::new(),
+                    cost_usd: 0.0,
+                    last_ts: None,
+                });
+                w.keys.insert(logical_key);
+                w.cost_usd += cost;
+                if let Some(ts) = activity_ts {
+                    w.last_ts = Some(w.last_ts.map_or(ts, |prev| prev.max(ts)));
+                }
+            }
+        }
+
+        let mut results: Vec<ProjectSummaryRow> = by_project
+            .into_iter()
+            .map(|(project, acc)| {
+                let label = short_project_label(&project, acc.repo_remote.as_deref());
+                let mut worktrees: Vec<WorktreeSummaryRow> = acc
+                    .worktrees
+                    .into_iter()
+                    .map(|(wt, w)| WorktreeSummaryRow {
+                        worktree: wt,
+                        raw_cwd: w.raw_cwd,
+                        session_count: w.keys.len() as i64,
+                        cost_usd: w.cost_usd,
+                        last_timestamp_ms: w.last_ts,
+                    })
+                    .collect();
+                worktrees.sort_by(|a, b| {
+                    b.cost_usd
+                        .partial_cmp(&a.cost_usd)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| b.session_count.cmp(&a.session_count))
+                });
+                let worktree_count = worktrees.len();
+                ProjectSummaryRow {
+                    project,
+                    label,
+                    repo_remote: acc.repo_remote,
+                    session_count: acc.keys.len() as i64,
+                    worktree_count,
+                    worktrees,
+                    providers: acc.providers.into_iter().collect(),
+                    models: acc.models.into_iter().collect(),
+                    input_tokens: acc.input_tokens,
+                    output_tokens: acc.output_tokens,
+                    cache_creation_tokens: acc.cache_creation_tokens,
+                    cache_read_tokens: acc.cache_read_tokens,
+                    cost_usd: acc.cost_usd,
+                    last_timestamp_ms: acc.last_ts,
+                }
+            })
+            .collect();
+
+        results.sort_by(|a, b| {
+            b.cost_usd
+                .partial_cmp(&a.cost_usd)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.session_count.cmp(&a.session_count))
+                .then_with(|| a.project.cmp(&b.project))
+        });
+        if limit > 0 {
+            results.truncate(limit);
+        }
+        Ok(results)
     }
 
     pub fn query_turn_stats(
@@ -3292,31 +4217,46 @@ impl IndexStore {
         };
         let (pred, pred_params) = filter.sql_predicates("s");
         let sql = format!(
-            r#"WITH token_by_session AS (
+            r#"WITH filtered_sessions AS (
+                   SELECT s.id,
+                          {bucket_expr} AS bucket,
+                          s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path) AS logical_key
+                   FROM sessions s
+                   WHERE COALESCE(s.last_timestamp, s.first_timestamp) IS NOT NULL{pred}
+               ),
+               token_by_session AS (
                    SELECT session_id,
                           SUM(cost_usd) AS cost_usd,
                           SUM(input_tokens) AS input_tokens,
                           SUM(output_tokens) AS output_tokens,
                           SUM(cache_creation_tokens) AS cache_creation_tokens,
                           SUM(cache_read_tokens) AS cache_read_tokens
-                   FROM token_usage GROUP BY session_id
+                   FROM token_usage
+                   WHERE session_id IN (SELECT id FROM filtered_sessions)
+                   GROUP BY session_id
                ),
                tools_by_session AS (
                    SELECT session_id, SUM(count) AS tool_calls
-                   FROM tool_calls GROUP BY session_id
+                   FROM tool_calls
+                   WHERE session_id IN (SELECT id FROM filtered_sessions)
+                   GROUP BY session_id
                ),
                prs_by_session AS (
                    SELECT session_rowid, COUNT(DISTINCT pr_url) AS pr_count
-                   FROM pr_links GROUP BY session_rowid
+                   FROM pr_links
+                   WHERE session_rowid IN (SELECT id FROM filtered_sessions)
+                   GROUP BY session_rowid
                ),
                turns_by_session AS (
                    SELECT session_rowid,
                           SUM(CAST(duration_ms AS REAL)) AS total_turn_duration_ms,
                           COUNT(*) AS turn_count
-                   FROM turn_durations GROUP BY session_rowid
+                   FROM turn_durations
+                   WHERE session_rowid IN (SELECT id FROM filtered_sessions)
+                   GROUP BY session_rowid
                )
-               SELECT {bucket_expr} AS bucket,
-                      COUNT(DISTINCT s.provider || char(31) || s.project_name || char(31) || COALESCE(CASE WHEN s.provider <> 'codex' THEN s.parent_session_id END, s.session_id, s.file_path)) AS sessions,
+               SELECT s.bucket,
+                      COUNT(DISTINCT s.logical_key) AS sessions,
                       COALESCE(SUM(t.cost_usd), 0),
                       COALESCE(SUM(t.input_tokens), 0),
                       COALESCE(SUM(t.output_tokens), 0),
@@ -3328,14 +4268,13 @@ impl IndexStore {
                            THEN SUM(ts.total_turn_duration_ms) / SUM(ts.turn_count)
                            ELSE NULL
                       END
-               FROM sessions s
+               FROM filtered_sessions s
                LEFT JOIN token_by_session t ON t.session_id = s.id
                LEFT JOIN tools_by_session tb ON tb.session_id = s.id
                LEFT JOIN prs_by_session pb ON pb.session_rowid = s.id
                LEFT JOIN turns_by_session ts ON ts.session_rowid = s.id
-               WHERE COALESCE(s.last_timestamp, s.first_timestamp) IS NOT NULL{pred}
-               GROUP BY bucket
-               ORDER BY bucket DESC
+               GROUP BY s.bucket
+               ORDER BY s.bucket DESC
                LIMIT ?"#
         );
         let mut binds = pred_params;
@@ -3389,13 +4328,93 @@ fn id_filter(row_ids: &[i64], column: &str) -> String {
     format!("{column} IN ({ids})")
 }
 
+/// Escape a user search string into a safe FTS5 MATCH expression.
+/// Always wraps in double quotes when the query contains whitespace or FTS5
+/// syntax characters (`:`, `/`, `-`, `*`, `+`, `^`, `(`, `)`, `"`, `.`) or
+/// boolean keywords (`AND`, `OR`, `NOT`, `NEAR`) so queries like `src/main.rs`
+/// or `foo-bar` never trigger FTS5 parse errors.
 fn fts_escape(query: &str) -> String {
-    let escaped = query.replace('"', "\"\"");
-    if query.split_whitespace().count() > 1 {
-        format!("\"{}\"", escaped)
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let escaped = trimmed.replace('"', "\"\"");
+    let needs_quotes = trimmed.split_whitespace().count() > 1
+        || trimmed.chars().any(|c| !c.is_alphanumeric() && c != '_')
+        || matches!(
+            trimmed.to_ascii_uppercase().as_str(),
+            "AND" | "OR" | "NOT" | "NEAR"
+        );
+    if needs_quotes {
+        format!("\"{escaped}\"")
     } else {
         escaped
     }
+}
+
+/// Build an FTS5-style snippet (`[[match]]`, `...` ellipsis, ~`max_words` window)
+/// directly in Rust from decompressed message content. Unicode-safe, honors
+/// `case_sensitive`, and bounds giant whitespace-free tokens (base64/JSON).
+fn build_snippet(content: &str, query: &str, max_words: usize, case_sensitive: bool) -> String {
+    const MAX_WORD_CHARS: usize = 120;
+    let normalized = content.split_whitespace().collect::<Vec<_>>();
+    if normalized.is_empty() {
+        return String::new();
+    }
+    let terms: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if case_sensitive {
+                s.to_string()
+            } else {
+                s.to_lowercase()
+            }
+        })
+        .collect();
+
+    let word_matches = |w: &str| -> bool {
+        if terms.is_empty() {
+            return false;
+        }
+        if case_sensitive {
+            terms.iter().any(|t| w.contains(t.as_str()))
+        } else {
+            let lw = w.to_lowercase();
+            terms.iter().any(|t| lw.contains(t.as_str()))
+        }
+    };
+
+    let first_hit = normalized.iter().position(|w| word_matches(w)).unwrap_or(0);
+
+    let half = max_words / 2;
+    let start = first_hit.saturating_sub(half);
+    let end = (start + max_words).min(normalized.len());
+    let start = end.saturating_sub(max_words);
+
+    let mut parts = Vec::with_capacity(end - start);
+    for word in &normalized[start..end] {
+        let display: String = if word.chars().count() > MAX_WORD_CHARS {
+            let mut s: String = word.chars().take(MAX_WORD_CHARS).collect();
+            s.push('…');
+            s
+        } else {
+            (*word).to_string()
+        };
+        if word_matches(word) {
+            parts.push(format!("[[{display}]]"));
+        } else {
+            parts.push(display);
+        }
+    }
+    let mut out = parts.join(" ");
+    if start > 0 {
+        out = format!("...{out}");
+    }
+    if end < normalized.len() {
+        out.push_str("...");
+    }
+    out
 }
 
 const MULTI_VALUE_SEPARATOR: &str = "\u{1f}";
@@ -3441,10 +4460,14 @@ fn session_model_label(
 }
 
 fn model_families_from_concat(raw: Option<&str>) -> Vec<String> {
+    let Some(raw) = raw.filter(|s| !s.trim().is_empty()) else {
+        return Vec::new();
+    };
     let mut seen = std::collections::HashSet::new();
-    raw.unwrap_or("")
-        .split(',')
-        .map(|m| ModelPricing::name(Some(m.trim())).to_string())
+    raw.split(',')
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(|m| ModelPricing::name(Some(m)).to_string())
         .filter(|f| !f.is_empty() && seen.insert(f.clone()))
         .collect()
 }

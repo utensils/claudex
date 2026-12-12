@@ -8,6 +8,7 @@ pub mod filter;
 pub mod index;
 pub mod parser;
 pub mod plan;
+pub mod project;
 pub mod providers;
 pub mod stats;
 pub mod store;

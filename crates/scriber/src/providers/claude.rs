@@ -11,9 +11,7 @@ use chrono::{DateTime, Utc};
 
 use super::{DiscoveredFile, MessageForFts, ProviderRecord, SessionProvider};
 use crate::parser::stream_records;
-use crate::store::{
-    SessionStore, canonical_project_path, decode_project_name, parent_session_id_for_path,
-};
+use crate::store::{SessionStore, decode_project_name, parent_session_id_for_path};
 
 pub struct ClaudeProvider {
     store: SessionStore,
@@ -49,7 +47,7 @@ impl SessionProvider for ClaudeProvider {
             let decoded = decoded_projects
                 .entry(project_raw.clone())
                 .or_insert_with(|| decode_project_name(&project_raw));
-            let project_display = canonical_project_path(decoded.as_str()).to_string();
+            let project_display = decoded.clone();
             let project_dir = self.store.base_dir.join(&project_raw);
             let parent_session_id = parent_session_id_for_path(&project_dir, &path);
             files.push(DiscoveredFile {
@@ -70,15 +68,26 @@ impl SessionProvider for ClaudeProvider {
 
 /// Stream a Claude Code transcript into a normalized [`ProviderRecord`]. Reads
 /// one JSONL record at a time so large sessions don't balloon memory.
+///
+/// Deduplicates multi-block streaming assistant entries sharing the same
+/// `message.id` so input/cache tokens are never double-counted when Claude Code
+/// emits separate JSONL records for `thinking`, `text`, and `tool_use` blocks
+/// of the same API response.
 pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
     let mut entry = ProviderRecord::default();
+    let mut seen_files: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Maps seen `message.id` -> per-field high-water marks (in, out, cache_w, cache_r)
+    // already counted for that API response so streaming chunks never double-count
+    // yet upward updates on later blocks are still captured accurately.
+    let mut seen_assistant_ids: std::collections::HashMap<String, (u64, u64, u64, u64)> =
+        std::collections::HashMap::new();
 
     stream_records(path, |record| {
         if entry.project_display.is_empty()
             && let Some(cwd) = record["cwd"].as_str()
             && !cwd.is_empty()
         {
-            entry.project_display = canonical_project_path(cwd).to_string();
+            entry.project_display = cwd.to_string();
         }
         if entry.session_id.is_none()
             && let Some(sid) = record["sessionId"].as_str()
@@ -87,16 +96,12 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
         }
 
         let timestamp_str = record["timestamp"].as_str();
-        let timestamp_ms = timestamp_str.and_then(|ts| {
-            DateTime::parse_from_rfc3339(ts)
-                .ok()
-                .map(|dt| dt.timestamp_millis())
-        });
+        let parsed_dt = timestamp_str
+            .and_then(|ts| DateTime::parse_from_rfc3339(ts).ok())
+            .map(|dt| dt.with_timezone(&Utc));
+        let timestamp_ms = parsed_dt.map(|dt| dt.timestamp_millis());
 
-        if let Some(ts_str) = timestamp_str
-            && let Ok(dt) = DateTime::parse_from_rfc3339(ts_str)
-        {
-            let dt = dt.with_timezone(&Utc);
+        if let Some(dt) = parsed_dt {
             if entry.first_timestamp.is_none_or(|prev| dt < prev) {
                 entry.first_timestamp = Some(dt);
             }
@@ -107,8 +112,8 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
 
         match record["type"].as_str().unwrap_or("") {
             "assistant" => {
-                entry.message_count += 1;
                 let msg = &record["message"];
+                let msg_id = msg["id"].as_str().filter(|id| !id.is_empty());
 
                 if entry.model.is_none()
                     && let Some(m) = msg["model"].as_str()
@@ -117,11 +122,59 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                 }
 
                 let usage = &msg["usage"];
-                let input_tokens = usage["input_tokens"].as_u64().unwrap_or(0);
-                let output_tokens = usage["output_tokens"].as_u64().unwrap_or(0);
-                let cache_creation_tokens =
-                    usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
-                let cache_read_tokens = usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
+                let raw_input = usage["input_tokens"].as_u64().unwrap_or(0);
+                let raw_output = usage["output_tokens"].as_u64().unwrap_or(0);
+                let raw_cache_creation = usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                let raw_cache_read = usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
+
+                // Deduplicate multi-block streaming lines sharing `message.id`:
+                // track per-field high-water marks so repeated blocks add 0 while
+                // late-chunk token updates contribute only their positive delta.
+                let (
+                    is_new_msg,
+                    input_tokens,
+                    output_tokens,
+                    cache_creation_tokens,
+                    cache_read_tokens,
+                ) = match msg_id {
+                    Some(id) => match seen_assistant_ids.get_mut(id) {
+                        Some((prev_in, prev_out, prev_cw, prev_cr)) => {
+                            let d_in = raw_input.saturating_sub(*prev_in);
+                            let d_out = raw_output.saturating_sub(*prev_out);
+                            let d_cw = raw_cache_creation.saturating_sub(*prev_cw);
+                            let d_cr = raw_cache_read.saturating_sub(*prev_cr);
+                            *prev_in = (*prev_in).max(raw_input);
+                            *prev_out = (*prev_out).max(raw_output);
+                            *prev_cw = (*prev_cw).max(raw_cache_creation);
+                            *prev_cr = (*prev_cr).max(raw_cache_read);
+                            (false, d_in, d_out, d_cw, d_cr)
+                        }
+                        None => {
+                            seen_assistant_ids.insert(
+                                id.to_string(),
+                                (raw_input, raw_output, raw_cache_creation, raw_cache_read),
+                            );
+                            (
+                                true,
+                                raw_input,
+                                raw_output,
+                                raw_cache_creation,
+                                raw_cache_read,
+                            )
+                        }
+                    },
+                    None => (
+                        true,
+                        raw_input,
+                        raw_output,
+                        raw_cache_creation,
+                        raw_cache_read,
+                    ),
+                };
+
+                if is_new_msg {
+                    entry.message_count += 1;
+                }
 
                 entry.usage.input_tokens += input_tokens;
                 entry.usage.output_tokens += output_tokens;
@@ -137,7 +190,9 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                 if entry.service_tier.is_none() {
                     entry.service_tier = usage["service_tier"].as_str().map(|s| s.to_string());
                 }
-                entry.iterations += usage["iterations"].as_u64().unwrap_or(0);
+                if is_new_msg {
+                    entry.iterations += usage["iterations"].as_u64().unwrap_or(0);
+                }
 
                 let model_key = msg["model"].as_str().unwrap_or("").to_string();
                 let model_stats = entry.model_usage.entry(model_key).or_default();
@@ -153,7 +208,14 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                         cache_read_tokens,
                     });
                 }
-                model_stats.assistant_message_count += 1;
+                if is_new_msg {
+                    model_stats.assistant_message_count += 1;
+                    model_stats.iterations += usage["iterations"].as_u64().unwrap_or(0);
+                    if let Some(speed) = usage["speed"].as_f64() {
+                        model_stats.speed_sum += speed;
+                        model_stats.speed_samples += 1;
+                    }
+                }
                 if let Some(geo) = usage["inference_geo"].as_str()
                     && !geo.is_empty()
                 {
@@ -164,11 +226,6 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                 {
                     model_stats.service_tiers.insert(tier.to_string());
                 }
-                if let Some(speed) = usage["speed"].as_f64() {
-                    model_stats.speed_sum += speed;
-                    model_stats.speed_samples += 1;
-                }
-                model_stats.iterations += usage["iterations"].as_u64().unwrap_or(0);
 
                 if let Some(stop) = msg["stop_reason"].as_str() {
                     *entry
@@ -244,12 +301,15 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                 let url = record["prUrl"].as_str().unwrap_or("").to_string();
                 let repo = record["prRepository"].as_str().unwrap_or("").to_string();
                 let ts = timestamp_str.unwrap_or("").to_string();
+                if entry.repo_remote.is_none() && !repo.is_empty() {
+                    entry.repo_remote = Some(repo.clone());
+                }
                 entry.pr_links.push((number, url, repo, ts));
             }
             "file-history-snapshot" => {
                 if let Some(backups) = record["snapshot"]["trackedFileBackups"].as_object() {
                     for key in backups.keys() {
-                        if !entry.file_paths_modified.contains(key) {
+                        if seen_files.insert(key.clone()) {
                             entry.file_paths_modified.push(key.clone());
                         }
                     }

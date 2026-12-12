@@ -24,14 +24,10 @@ pub struct SearchCommand<'a> {
 }
 
 pub fn run(opts: SearchCommand<'_>) -> Result<()> {
-    // FTS5 is case-insensitive; fall back to file scan for case-sensitive queries
-    if !opts.no_index
-        && !opts.case_sensitive
-        && let Ok(()) = run_indexed(&opts)
-    {
-        return Ok(());
+    if opts.no_index {
+        return run_from_files(&opts);
     }
-    run_from_files(&opts)
+    run_indexed(&opts)
 }
 
 fn run_indexed(opts: &SearchCommand<'_>) -> Result<()> {
@@ -42,7 +38,7 @@ fn run_indexed(opts: &SearchCommand<'_>) -> Result<()> {
         idx.ensure_pr_links_fresh(&providers)?;
     }
 
-    let hits = idx.search_fts(SearchFtsOptions {
+    let fts_opts = SearchFtsOptions {
         query: opts.query,
         project_filter: opts.project,
         filter: opts.filter,
@@ -52,7 +48,12 @@ fn run_indexed(opts: &SearchCommand<'_>) -> Result<()> {
         pr_filter: opts.pr,
         context: opts.context,
         limit: opts.limit,
-    })?;
+    };
+    let hits = if opts.case_sensitive {
+        idx.search_fts_case_sensitive(fts_opts)?
+    } else {
+        idx.search_fts(fts_opts)?
+    };
 
     if opts.json {
         let output: Vec<_> = hits
@@ -112,7 +113,6 @@ fn run_indexed(opts: &SearchCommand<'_>) -> Result<()> {
             ui::timestamp(&date_str),
             ui::role(&hit.message_type),
         );
-        println!("  {}", render_indexed_snippet(&hit.snippet));
         for ctx in &hit.context_before {
             println!(
                 "  {} {}",
@@ -120,6 +120,7 @@ fn run_indexed(opts: &SearchCommand<'_>) -> Result<()> {
                 truncate_context(&ctx.content)
             );
         }
+        println!("  {}", render_indexed_snippet(&hit.snippet));
         for ctx in &hit.context_after {
             println!(
                 "  {} {}",

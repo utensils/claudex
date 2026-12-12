@@ -158,201 +158,65 @@ impl SessionStats {
 /// Parse a JSONL session file line-by-line, accumulating stats without loading
 /// the entire file into memory.
 pub fn parse_session(path: &Path) -> Result<SessionStats> {
-    let mut stats = SessionStats::default();
-
-    stream_records(path, |record| {
-        if stats.session_id.is_none()
-            && let Some(sid) = record["sessionId"].as_str()
-        {
-            stats.session_id = Some(sid.to_string());
-        }
-
-        let timestamp_str = record["timestamp"].as_str();
-
-        if let Some(ts) = timestamp_str
-            && let Ok(dt) = DateTime::parse_from_rfc3339(ts)
-        {
-            let dt = dt.with_timezone(&Utc);
-            if stats.first_timestamp.is_none_or(|prev| dt < prev) {
-                stats.first_timestamp = Some(dt);
-            }
-            if stats.last_timestamp.is_none_or(|prev| dt > prev) {
-                stats.last_timestamp = Some(dt);
-            }
-        }
-
-        match record["type"].as_str().unwrap_or("") {
-            "assistant" => {
-                stats.message_count += 1;
-                let msg = &record["message"];
-
-                if stats.model.is_none()
-                    && let Some(m) = msg["model"].as_str()
-                {
-                    stats.model = Some(m.to_string());
-                }
-
-                let usage = &msg["usage"];
-                let input_tokens = usage["input_tokens"].as_u64().unwrap_or(0);
-                let output_tokens = usage["output_tokens"].as_u64().unwrap_or(0);
-                let cache_creation_tokens =
-                    usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
-                let cache_read_tokens = usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
-
-                stats.usage.input_tokens += input_tokens;
-                stats.usage.output_tokens += output_tokens;
-                stats.usage.cache_creation_tokens += cache_creation_tokens;
-                stats.usage.cache_read_tokens += cache_read_tokens;
-
-                if stats.inference_geo.is_none() {
-                    stats.inference_geo = usage["inference_geo"].as_str().map(|s| s.to_string());
-                }
-                if stats.speed.is_none() {
-                    stats.speed = usage["speed"].as_f64();
-                }
-                if stats.service_tier.is_none() {
-                    stats.service_tier = usage["service_tier"].as_str().map(|s| s.to_string());
-                }
-                stats.iterations += usage["iterations"].as_u64().unwrap_or(0);
-
-                let model_key = msg["model"].as_str().unwrap_or("").to_string();
-                let model_stats = stats.model_usage.entry(model_key).or_default();
-                model_stats.usage.input_tokens += input_tokens;
-                model_stats.usage.output_tokens += output_tokens;
-                model_stats.usage.cache_creation_tokens += cache_creation_tokens;
-                model_stats.usage.cache_read_tokens += cache_read_tokens;
-                if usage["speed"].as_str() == Some("fast") {
-                    model_stats.fast_usage.add(&TokenUsage {
-                        input_tokens,
-                        output_tokens,
-                        cache_creation_tokens,
-                        cache_read_tokens,
-                    });
-                }
-                model_stats.assistant_message_count += 1;
-                if let Some(geo) = usage["inference_geo"].as_str()
-                    && !geo.is_empty()
-                {
-                    model_stats.inference_geos.insert(geo.to_string());
-                }
-                if let Some(tier) = usage["service_tier"].as_str()
-                    && !tier.is_empty()
-                {
-                    model_stats.service_tiers.insert(tier.to_string());
-                }
-                if let Some(speed) = usage["speed"].as_f64() {
-                    model_stats.speed_sum += speed;
-                    model_stats.speed_samples += 1;
-                }
-                model_stats.iterations += usage["iterations"].as_u64().unwrap_or(0);
-
-                if let Some(stop) = msg["stop_reason"].as_str() {
-                    *stats
-                        .stop_reason_counts
-                        .entry(stop.to_string())
-                        .or_insert(0) += 1;
-                }
-
-                if let Some(content) = msg["content"].as_array() {
-                    for block in content {
-                        match block["type"].as_str() {
-                            Some("tool_use") => {
-                                if let Some(name) = block["name"].as_str() {
-                                    stats.tool_names.push(name.to_string());
-                                }
-                            }
-                            Some("thinking") => {
-                                stats.thinking_block_count += 1;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
-            "user" => {
-                stats.message_count += 1;
-            }
-            "system" => {
-                if let Some(dur) = record["durationMs"].as_u64() {
-                    stats.total_duration_ms += dur;
-                    if record["subtype"].as_str() == Some("turn_duration") {
-                        let ts = timestamp_str.unwrap_or("").to_string();
-                        stats.turn_durations.push((dur, ts));
-                    }
-                }
-            }
-            "pr-link" => {
-                let number = record["prNumber"].as_i64().unwrap_or(0);
-                let url = record["prUrl"].as_str().unwrap_or("").to_string();
-                let repo = record["prRepository"].as_str().unwrap_or("").to_string();
-                let ts = timestamp_str.unwrap_or("").to_string();
-                stats.pr_links.push((number, url, repo, ts));
-            }
-            "file-history-snapshot" => {
-                // File paths live in snapshot.trackedFileBackups keys
-                if let Some(backups) = record["snapshot"]["trackedFileBackups"].as_object() {
-                    for key in backups.keys() {
-                        if !stats.file_paths_modified.contains(key) {
-                            stats.file_paths_modified.push(key.clone());
-                        }
-                    }
-                }
-            }
-            "attachment" => {
-                let filename = record["filename"].as_str().unwrap_or("").to_string();
-                let mime = record["mimeType"].as_str().unwrap_or("").to_string();
-                if !filename.is_empty() {
-                    stats.attachments.push((filename, mime));
-                }
-            }
-            "permission-mode" => {
-                let mode = record["mode"].as_str().unwrap_or("").to_string();
-                let ts = timestamp_str.unwrap_or("").to_string();
-                if !mode.is_empty() {
-                    stats.permission_modes.push((mode, ts));
-                }
-            }
-            _ => {}
-        }
-        true
-    })?;
-
-    // Fallback: derive duration from timestamp range when system records are absent
-    if stats.total_duration_ms == 0
-        && let (Some(first), Some(last)) = (stats.first_timestamp, stats.last_timestamp)
-    {
-        let diff = last.signed_duration_since(first);
-        stats.total_duration_ms = diff.num_milliseconds().max(0) as u64;
-    }
-
-    Ok(stats)
+    let record = crate::providers::claude::parse_claude_session(path)?;
+    Ok(SessionStats {
+        session_id: record.session_id,
+        first_timestamp: record.first_timestamp,
+        last_timestamp: record.last_timestamp,
+        total_duration_ms: record.duration_ms,
+        message_count: record.message_count,
+        model: record.model,
+        usage: record.usage,
+        model_usage: record.model_usage,
+        tool_names: record.tool_names,
+        turn_durations: record.turn_durations,
+        pr_links: record.pr_links,
+        file_paths_modified: record.file_paths_modified,
+        thinking_block_count: record.thinking_block_count,
+        stop_reason_counts: record.stop_reason_counts,
+        attachments: record.attachments,
+        permission_modes: record.permission_modes,
+        inference_geo: record.inference_geo,
+        speed: record.speed,
+        service_tier: record.service_tier,
+        iterations: record.iterations,
+    })
 }
 
 /// Shared decoder for normal parsing and targeted metadata/PR backfills.
 pub(crate) fn transcript_reader(path: &Path) -> Result<Box<dyn BufRead>> {
+    const BUF_CAP: usize = 64 * 1024;
     let file = File::open(path)?;
     if path.extension().is_some_and(|ext| ext == "zst") {
-        Ok(Box::new(BufReader::new(zstd::stream::read::Decoder::new(
-            file,
-        )?)))
+        Ok(Box::new(BufReader::with_capacity(
+            BUF_CAP,
+            zstd::stream::read::Decoder::new(file)?,
+        )))
     } else {
-        Ok(Box::new(BufReader::new(file)))
+        Ok(Box::new(BufReader::with_capacity(BUF_CAP, file)))
     }
 }
 
 /// Stream records from a JSONL file, calling `callback` for each parsed JSON
-/// object.  Return `false` from the callback to stop early.
+/// object. Return `false` from the callback to stop early. Reuses a single
+/// line buffer across iterations to minimize allocations.
 pub fn stream_records<F>(path: &Path, mut callback: F) -> Result<()>
 where
     F: FnMut(&Value) -> bool,
 {
-    let reader = transcript_reader(path)?;
-    for line in reader.lines() {
-        let line = line?;
-        if line.trim().is_empty() {
+    let mut reader = transcript_reader(path)?;
+    let mut line = String::with_capacity(4096);
+    loop {
+        line.clear();
+        let bytes = reader.read_line(&mut line)?;
+        if bytes == 0 {
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        match serde_json::from_str::<Value>(&line) {
+        match serde_json::from_str::<Value>(trimmed) {
             Ok(record) => {
                 if !callback(&record) {
                     break;

@@ -128,12 +128,31 @@ fn retained_legacy_copies_reconcile_by_filename_without_collapsing_children() {
     .unwrap();
     conn.execute("DELETE FROM meta WHERE key = 'codex_identity_revision'", [])
         .unwrap();
-    conn.execute("INSERT INTO messages_fts (session_id,message_type,content,timestamp) SELECT id,'assistant','unique retained copy marker',0 FROM sessions WHERE file_path LIKE '%.zst'", []).unwrap();
+    let zst_id: i64 = conn
+        .query_row(
+            "SELECT id FROM sessions WHERE file_path LIKE '%.zst'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let marker = "unique retained copy marker";
+    let blob = zstd::bulk::compress(marker.as_bytes(), 3).unwrap();
+    conn.execute(
+        "INSERT INTO messages (session_id, message_type, timestamp, content_zstd) VALUES (?, 1, 0, ?)",
+        rusqlite::params![zst_id, blob],
+    )
+    .unwrap();
+    let msg_id = conn.last_insert_rowid();
+    conn.execute(
+        "INSERT INTO messages_fts (rowid, content) VALUES (?, ?)",
+        rusqlite::params![msg_id, marker],
+    )
+    .unwrap();
     fs::remove_dir_all(root.join("sessions")).unwrap();
     let idx = IndexStore::open_at(&db).unwrap();
     assert_eq!(
         conn.query_row(
-            "SELECT count(*) FROM messages_fts WHERE content = 'unique retained copy marker'",
+            "SELECT count(*) FROM messages_fts WHERE content MATCH '\"unique retained copy marker\"'",
             [],
             |r| r.get::<_, i64>(0)
         )

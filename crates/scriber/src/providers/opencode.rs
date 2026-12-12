@@ -21,8 +21,8 @@ pub struct OpenCodeProvider {
 impl OpenCodeProvider {
     pub fn new() -> Result<Self> {
         let data = match std::env::var("XDG_DATA_HOME") {
-            Ok(value) => super::expand_home(&value)?,
-            Err(_) => dirs::home_dir()
+            Ok(value) if !value.trim().is_empty() => super::expand_home(value.trim())?,
+            _ => dirs::home_dir()
                 .context("could not find home directory")?
                 .join(".local/share"),
         };
@@ -244,6 +244,27 @@ fn parse_database(file: &DiscoveredFile) -> Result<ProviderRecord> {
             })
         },
     )?;
+    let mut parts_by_msg: std::collections::HashMap<String, Vec<Value>> =
+        std::collections::HashMap::new();
+    if !modern {
+        let mut part_q = tx.prepare(
+            "SELECT p.message_id, p.data
+             FROM part p
+             JOIN message m ON m.id = p.message_id
+             WHERE m.session_id = ?1
+             ORDER BY p.time_created, p.id",
+        )?;
+        let part_rows = part_q.query_map(params![id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for pr in part_rows {
+            let (mid, data) = pr?;
+            parts_by_msg
+                .entry(mid)
+                .or_default()
+                .push(serde_json::from_str::<Value>(&data)?);
+        }
+    }
     let message_table = if modern { "session_message" } else { "message" };
     let mut query = tx.prepare(&format!("SELECT id,data,time_created FROM {message_table} WHERE session_id=?1 ORDER BY time_created,id"))?;
     let rows = query.query_map(params![id], |row| {
@@ -256,14 +277,7 @@ fn parse_database(file: &DiscoveredFile) -> Result<ProviderRecord> {
     for row in rows {
         let (message_id, data, ts) = row?;
         let msg: Value = serde_json::from_str(&data)?;
-        let mut parts = Vec::new();
-        if !modern {
-            let mut query =
-                tx.prepare("SELECT data FROM part WHERE message_id=?1 ORDER BY time_created,id")?;
-            for part in query.query_map(params![message_id], |row| row.get::<_, String>(0))? {
-                parts.push(serde_json::from_str::<Value>(&part?)?);
-            }
-        }
+        let parts = parts_by_msg.remove(&message_id).unwrap_or_default();
         accumulate(&mut record, &msg, &parts, Some(ts));
     }
     finish(&mut record);
@@ -387,15 +401,19 @@ fn accumulate(
                 if let Some(tool) = part["tool"].as_str().or_else(|| part["name"].as_str()) {
                     record.tool_names.push(tool.to_string());
                 }
-                for field in ["filePath", "path"] {
-                    if let Some(path) = part["state"]["input"][field].as_str().filter(|_| {
-                        matches!(
-                            part["tool"].as_str().or_else(|| part["name"].as_str()),
-                            Some("edit" | "write" | "apply_patch")
-                        )
-                    }) {
-                        record.file_paths_modified.push(path.to_string());
-                    }
+                if matches!(
+                    part["tool"].as_str().or_else(|| part["name"].as_str()),
+                    Some("edit" | "write" | "apply_patch")
+                ) && let Some(path) = part["state"]["input"]["filePath"]
+                    .as_str()
+                    .or_else(|| part["state"]["input"]["path"].as_str())
+                    .filter(|p| !p.is_empty())
+                    && !record
+                        .file_paths_modified
+                        .iter()
+                        .any(|existing| existing == path)
+                {
+                    record.file_paths_modified.push(path.to_string());
                 }
             }
             _ => {}
@@ -419,10 +437,10 @@ fn accumulate(
         )
         && end >= start
     {
-        record.turn_durations.push((
-            (end - start) as u64,
-            record.model.clone().unwrap_or_default(),
-        ));
+        let ts_str = DateTime::from_timestamp_millis(end)
+            .map(|dt| dt.to_rfc3339())
+            .unwrap_or_default();
+        record.turn_durations.push(((end - start) as u64, ts_str));
     }
 }
 

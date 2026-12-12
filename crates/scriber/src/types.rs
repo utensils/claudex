@@ -25,10 +25,29 @@ impl ModelPricing {
     /// an embedded cost (see `ModelSessionStats::embedded_cost`). This avoids
     /// fabricating Sonnet charges for Ollama/MLX/vLLM/OpenRouter-style models.
     pub fn for_model(model: Option<&str>) -> Self {
-        let m = model.unwrap_or("").to_lowercase();
-        if m.trim().is_empty() {
-            sonnet_pricing()
-        } else if is_claude_fable_5_2(&m) && m.contains("fast") {
+        let raw = model.unwrap_or("").trim().to_ascii_lowercase();
+        if raw.is_empty() {
+            return sonnet_pricing();
+        }
+        // Explicitly free OpenRouter variants or local/self-hosted model namespaces.
+        if raw.ends_with(":free")
+            || raw.starts_with("ollama/")
+            || raw.starts_with("local/")
+            || raw.starts_with("lmstudio/")
+            || raw.starts_with("vllm/")
+            || raw.starts_with("mlx/")
+        {
+            return free_pricing();
+        }
+        // Strip OpenRouter routing suffixes (`:nitro`, `:floor`, `:online`, `:exacto`).
+        let m = raw
+            .rsplit_once(':')
+            .and_then(|(base, tag)| {
+                matches!(tag, "nitro" | "floor" | "online" | "exacto" | "thinking").then_some(base)
+            })
+            .unwrap_or(&raw)
+            .to_string();
+        if is_claude_fable_5_2(&m) && m.contains("fast") {
             // Fable/Mythos 5.2 fast mode: $16/$80, with the 1.25x write and
             // 0.025x read multipliers stacking on the fast input rate.
             Self {
@@ -220,7 +239,10 @@ impl ModelPricing {
             openai_pricing(1.75, 0.175, 14.0)
         } else if has_any(&m, &["gpt-5-pro"]) {
             openai_pricing(15.0, 15.0, 120.0)
-        } else if has_any(&m, &["gpt-5-mini"]) {
+        } else if has_any(
+            &m,
+            &["gpt-5.1-codex-mini", "gpt-5-codex-mini", "gpt-5-mini"],
+        ) {
             openai_pricing(0.25, 0.025, 2.0)
         } else if has_any(&m, &["gpt-5-nano"]) {
             openai_pricing(0.05, 0.005, 0.40)
@@ -257,7 +279,10 @@ impl ModelPricing {
             openai_pricing(2.50, 1.25, 10.0)
         } else if matches_model_or_snapshot(&m, "o1-pro") {
             openai_pricing(150.0, 150.0, 600.0)
-        } else if matches_model_or_snapshot(&m, "o1") {
+        } else if matches_model_or_snapshot(&m, "o1-mini") {
+            openai_pricing(1.10, 0.55, 4.40)
+        } else if matches_model_or_snapshot(&m, "o1-preview") || matches_model_or_snapshot(&m, "o1")
+        {
             openai_pricing(15.0, 7.50, 60.0)
         } else if matches_model_or_snapshot(&m, "o3-pro") {
             openai_pricing(20.0, 20.0, 80.0)
@@ -267,53 +292,70 @@ impl ModelPricing {
             openai_pricing(2.0, 0.50, 8.0)
         } else if matches_model_or_snapshot(&m, "o4-mini") {
             openai_pricing(1.10, 0.275, 4.40)
+        } else if matches_model_or_snapshot(&m, "codex-mini-latest") {
+            openai_pricing(1.50, 0.375, 6.0)
         } else if matches_model_or_snapshot(&m, "gpt-3.5-turbo")
             || matches_model_id(&m, "gpt-3.5-turbo-0125")
         {
             openai_pricing(0.50, 0.50, 1.50)
         } else if ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]
             .iter()
-            .any(|id| matches_model_id(&m, id))
+            .any(|id| matches_model_or_snapshot(&m, id))
         {
             // Google paid-tier Standard promotional text-token rates through
             // 2026-12-31. Cache creation is estimated at input price because
             // transcript usage lacks Google's cache storage duration.
             openai_pricing(0.75, 0.075, 3.75)
-        } else if matches_model_id(&m, "gemini-4-carbon") || matches_model_id(&m, "gemini-4-argon")
+        } else if matches_model_or_snapshot(&m, "gemini-4-carbon")
+            || matches_model_or_snapshot(&m, "gemini-4-argon")
         {
-            // Promotional through 2026-11-30; $4/$20 with $0.20 cache reads
-            // from 2026-12-01. Review and bump PRICING_REVISION then.
-            openai_pricing(2.0, 0.10, 10.0)
-        } else if matches_model_id(&m, "gemini-4-neon") {
+            // Permanent rate card effective 2026-12-01 ($4/$20, $0.20 cache reads).
+            openai_pricing(4.0, 0.20, 20.0)
+        } else if matches_model_or_snapshot(&m, "gemini-4-neon") {
             openai_pricing(3.0, 0.15, 15.0)
-        } else if matches_model_id(&m, "gemini-4-hydrogen") {
+        } else if matches_model_or_snapshot(&m, "gemini-4-hydrogen") {
             openai_pricing(1.50, 0.075, 7.50)
-        } else if matches_model_id(&m, "gemini-3.5-flash-lite") {
+        } else if matches_model_or_snapshot(&m, "gemini-3.5-flash-lite") {
             openai_pricing(0.30, 0.03, 2.50)
-        } else if matches_model_id(&m, "gemini-3.5-flash") {
+        } else if matches_model_or_snapshot(&m, "gemini-3.5-flash") {
             // No longer on Google's rate card; kept for retained sessions.
             openai_pricing(1.50, 0.15, 9.0)
-        } else if matches_model_id(&m, "gemini-3.1-pro-preview")
-            || matches_model_id(&m, "gemini-3.1-pro-preview-customtools")
+        } else if matches_model_or_snapshot(&m, "gemini-3.1-pro")
+            || matches_model_or_snapshot(&m, "gemini-3.1-pro-preview")
+            || matches_model_or_snapshot(&m, "gemini-3.1-pro-preview-customtools")
+            || matches_model_or_snapshot(&m, "gemini-3-pro")
+            || matches_model_or_snapshot(&m, "gemini-3-pro-preview")
         {
             // <=200K prompt card; the >200K band is not inferred.
             openai_pricing(2.0, 0.20, 12.0)
-        } else if matches_model_id(&m, "gemini-3.1-flash-lite") {
+        } else if matches_model_or_snapshot(&m, "gemini-3.1-flash-lite") {
             openai_pricing(0.25, 0.025, 1.50)
-        } else if matches_model_id(&m, "gemini-3-flash-preview") {
+        } else if matches_model_or_snapshot(&m, "gemini-3-flash")
+            || matches_model_or_snapshot(&m, "gemini-3-flash-preview")
+        {
             openai_pricing(0.50, 0.05, 3.0)
-        } else if matches_model_id(&m, "gemini-2.5-pro") {
+        } else if matches_model_or_snapshot(&m, "gemini-2.5-pro") {
             // <=200K prompt card. Requests route to Gemini 3.8 Flash from
             // 2026-12-01, but historical 2.5 Pro sessions keep this card.
             openai_pricing(1.25, 0.125, 10.0)
-        } else if matches_model_id(&m, "gemini-2.5-flash-lite") {
+        } else if matches_model_or_snapshot(&m, "gemini-2.5-flash-lite") {
             openai_pricing(0.10, 0.01, 0.40)
-        } else if matches_model_id(&m, "gemini-2.5-flash") {
+        } else if matches_model_or_snapshot(&m, "gemini-2.5-flash") {
             openai_pricing(0.30, 0.03, 2.50)
-        } else if matches_model_id(&m, "grok-4.7") || matches_model_id(&m, "grok-4.6") {
+        } else if matches_model_or_snapshot(&m, "gemini-2.0-flash-lite") {
+            openai_pricing(0.075, 0.01875, 0.30)
+        } else if matches_model_or_snapshot(&m, "gemini-2.0-flash") {
+            openai_pricing(0.10, 0.025, 0.40)
+        } else if matches_model_or_snapshot(&m, "gemini-1.5-pro") {
+            openai_pricing(1.25, 0.3125, 5.0)
+        } else if matches_model_or_snapshot(&m, "gemini-1.5-flash") {
+            openai_pricing(0.075, 0.01875, 0.30)
+        } else if matches_model_or_snapshot(&m, "grok-4.7")
+            || matches_model_or_snapshot(&m, "grok-4.6")
+        {
             // xAI Standard global rates below the 200K prompt threshold.
             openai_pricing(2.0, 0.50, 6.0)
-        } else if matches_model_id(&m, "grok-4.5") {
+        } else if matches_model_or_snapshot(&m, "grok-4.5") {
             openai_pricing(2.0, 0.30, 6.0)
         } else if [
             "grok-4.3",
@@ -322,11 +364,36 @@ impl ModelPricing {
             "grok-4.20-multi-agent-0309",
         ]
         .iter()
-        .any(|id| matches_model_id(&m, id))
+        .any(|id| matches_model_or_snapshot(&m, id))
         {
             openai_pricing(1.25, 0.20, 2.50)
-        } else if matches_model_id(&m, "grok-build-0.1") {
+        } else if matches_model_or_snapshot(&m, "grok-4-fast")
+            || matches_model_or_snapshot(&m, "grok-code-fast-1")
+        {
+            openai_pricing(0.20, 0.05, 0.50)
+        } else if matches_model_or_snapshot(&m, "grok-4")
+            || matches_model_id(&m, "grok-4-0709")
+            || matches_model_or_snapshot(&m, "grok-3")
+        {
+            openai_pricing(3.0, 0.75, 15.0)
+        } else if matches_model_or_snapshot(&m, "grok-3-mini") {
+            openai_pricing(0.30, 0.075, 0.50)
+        } else if matches_model_or_snapshot(&m, "grok-build-0.1") {
             openai_pricing(1.0, 0.20, 2.0)
+        } else if matches_model_or_snapshot(&m, "deepseek-reasoner")
+            || matches_model_or_snapshot(&m, "deepseek-r1")
+        {
+            openai_pricing(0.55, 0.14, 2.19)
+        } else if matches_model_or_snapshot(&m, "deepseek-chat")
+            || matches_model_or_snapshot(&m, "deepseek-v3")
+        {
+            openai_pricing(0.27, 0.07, 1.10)
+        } else if matches_model_or_snapshot(&m, "codestral")
+            || matches_model_or_snapshot(&m, "devstral-medium")
+        {
+            openai_pricing(0.30, 0.30, 0.90)
+        } else if matches_model_or_snapshot(&m, "mistral-large") {
+            openai_pricing(2.0, 2.0, 6.0)
         } else {
             free_pricing()
         }
@@ -391,7 +458,11 @@ impl ModelPricing {
             "GPT-5"
         } else if is_gpt4(&m) {
             "GPT-4"
-        } else if matches_model_or_snapshot(&m, "o1") || matches_model_or_snapshot(&m, "o1-pro") {
+        } else if matches_model_or_snapshot(&m, "o1")
+            || matches_model_or_snapshot(&m, "o1-pro")
+            || matches_model_or_snapshot(&m, "o1-mini")
+            || matches_model_or_snapshot(&m, "o1-preview")
+        {
             "o1"
         } else if matches_model_or_snapshot(&m, "o3")
             || matches_model_or_snapshot(&m, "o3-mini")
@@ -554,9 +625,9 @@ fn is_claude_haiku_latest(m: &str) -> bool {
 }
 
 fn is_claude_haiku_3(m: &str) -> bool {
-    // Claude 3 Haiku ids look like `claude-3-haiku-20240307`. Exclude the 3.5
-    // Haiku ids (`claude-3-5-haiku-*`), which keep the legacy $0.80/$4 rate.
-    m.contains("3-haiku") && !m.contains("3-5-haiku")
+    // Claude 3 Haiku ids look like `claude-3-haiku-20240307` or `claude-3.0-haiku`.
+    // Exclude 3.5 Haiku (`claude-3-5-haiku-*`), which keeps the legacy $0.80/$4 rate.
+    (m.contains("3-haiku") || m.contains("3.0-haiku")) && !m.contains("3-5-haiku")
 }
 
 fn is_gpt4_classic(m: &str) -> bool {
@@ -582,12 +653,33 @@ fn matches_model_id(model: &str, id: &str) -> bool {
 
 fn matches_model_or_snapshot(model: &str, id: &str) -> bool {
     let model = model.rsplit('/').next().unwrap_or(model);
-    model == id
-        || model.strip_prefix(id).is_some_and(|suffix| {
-            suffix.len() == 11
-                && suffix.starts_with('-')
-                && chrono::NaiveDate::parse_from_str(&suffix[1..], "%Y-%m-%d").is_ok()
-        })
+    if model == id {
+        return true;
+    }
+    let Some(suffix) = model.strip_prefix(id) else {
+        return false;
+    };
+    if suffix == "-latest" || suffix == "-preview" {
+        return true;
+    }
+    // `-YYYY-MM-DD`, `-001`, `-1106`, `-preview-05-06`, etc.
+    if let Some(rest) = suffix.strip_prefix('-') {
+        if rest.len() == 10 && chrono::NaiveDate::parse_from_str(rest, "%Y-%m-%d").is_ok() {
+            return true;
+        }
+        if (rest.len() == 3 || rest.len() == 4) && rest.bytes().all(|b| b.is_ascii_digit()) {
+            return true;
+        }
+        if let Some(prev) = rest.strip_prefix("preview-")
+            && prev.len() == 5
+            && prev.as_bytes()[2] == b'-'
+            && prev.as_bytes()[..2].iter().all(|b| b.is_ascii_digit())
+            && prev.as_bytes()[3..].iter().all(|b| b.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn sonnet_pricing() -> ModelPricing {
@@ -642,11 +734,15 @@ impl TokenUsage {
     /// Unknown/unsupported fast models keep their standard estimate.
     pub fn cost_with_fast_usage(&self, model: Option<&str>, fast: &TokenUsage) -> f64 {
         let standard = self.cost_for_model(model);
+        if fast.total_tokens() == 0 || standard == 0.0 {
+            return standard;
+        }
         let Some(model) = model else {
             return standard;
         };
-        let lower = model.to_ascii_lowercase();
+        let lower = model.trim().to_ascii_lowercase();
         if lower.contains("fast")
+            || lower.ends_with(":free")
             || !(is_claude_fable_5_2(&lower)
                 || is_claude_opus_5_5(&lower)
                 || has_any(&lower, &["opus-5", "opus-4-8", "opus-4.8"]))
@@ -1238,10 +1334,11 @@ mod tests {
     #[test]
     fn gemini_4_and_legacy_gemini_rates() {
         for (model, input, output, read) in [
-            ("gemini-4-carbon", 2.0, 10.0, 0.10),
-            ("gemini-4-argon", 2.0, 10.0, 0.10),
+            ("gemini-4-carbon", 4.0, 20.0, 0.20),
+            ("gemini-4-argon", 4.0, 20.0, 0.20),
             ("gemini-4-neon", 3.0, 15.0, 0.15),
             ("google/gemini-4-hydrogen", 1.50, 7.50, 0.075),
+            ("gemini-3.1-pro", 2.0, 12.0, 0.20),
             ("gemini-3.1-pro-preview", 2.0, 12.0, 0.20),
             ("gemini-3.1-pro-preview-customtools", 2.0, 12.0, 0.20),
             ("gemini-3.1-flash-lite", 0.25, 1.50, 0.025),
@@ -1469,7 +1566,8 @@ mod tests {
             ("olmo-2:13b", "OLMo"),
             ("bloom:176b", "BLOOM"),
             ("starcoder2:15b", "StarCoder"),
-            ("gemini-3.1-pro", "Gemini"),
+            ("ollama/opus-7b", "Opus"),
+            ("anthropic/claude-sonnet-4-6:free", "Sonnet"),
             ("grok-4.1", "Grok"),
             ("command-r-plus", "Command R"),
             ("nemotron-3-super", "Nemotron"),

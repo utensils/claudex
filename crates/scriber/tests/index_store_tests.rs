@@ -1084,7 +1084,8 @@ fn openclaw_source_key_reuses_trajectory_row_when_transcript_appears() {
         .unwrap();
     let fts_hits: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM messages_fts WHERE session_id = ? AND content MATCH 'trajectory'",
+            "SELECT COUNT(*) FROM messages_fts f JOIN messages m ON m.id = f.rowid
+             WHERE m.session_id = ? AND messages_fts MATCH 'trajectory'",
             params![row_id],
             |row| row.get(0),
         )

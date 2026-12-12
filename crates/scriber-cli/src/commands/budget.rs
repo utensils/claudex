@@ -8,8 +8,8 @@ use scriber::providers::enabled_default;
 use scriber::time_utils::local_day_start_ms;
 
 pub fn run(monthly: f64, json: bool, filter: &ResolvedFilter) -> Result<()> {
-    if monthly <= 0.0 {
-        bail!("--monthly must be greater than 0");
+    if !monthly.is_finite() || monthly <= 0.0 {
+        bail!("--monthly must be greater than 0 (and finite)");
     }
     let providers = enabled_default()?;
     let mut idx = IndexStore::open()?;
@@ -28,8 +28,8 @@ pub fn run(monthly: f64, json: bool, filter: &ResolvedFilter) -> Result<()> {
     let days_elapsed = (period_end - period_start).num_days().max(0) + 1;
     let days_in_month = days_in_month(period_end.year(), period_end.month()) as i64;
 
-    let summary = idx.query_summary(&scoped)?;
-    let spent = summary.total_cost;
+    let totals = idx.query_spend_totals(None, &scoped)?;
+    let spent = totals.total_cost;
     let projected = if days_elapsed > 0 {
         spent / days_elapsed as f64 * days_in_month as f64
     } else {
@@ -52,7 +52,7 @@ pub fn run(monthly: f64, json: bool, filter: &ResolvedFilter) -> Result<()> {
                 "used_percent": pct,
                 "projected_month_end_usd": projected,
                 "projected_over_budget_usd": (projected - monthly).max(0.0),
-                "sessions": summary.total_sessions,
+                "sessions": totals.total_sessions,
             }))?
         );
         return Ok(());

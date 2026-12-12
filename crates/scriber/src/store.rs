@@ -179,7 +179,7 @@ pub fn display_project_name(decoded_path: &str) -> String {
     decoded_path.to_string()
 }
 
-/// Shorten a decoded project path to at most 55 bytes for display.
+/// Shorten a decoded project path to at most 55 bytes for display (UTF-8 safe).
 pub fn short_name(path: &str) -> String {
     const MAX: usize = 55;
     // '…' is 3 bytes; reserve space for it so total stays within MAX
@@ -187,7 +187,10 @@ pub fn short_name(path: &str) -> String {
     if path.len() <= MAX {
         return path.to_string();
     }
-    let suffix_start = path.len() - SUFFIX_MAX;
+    let mut suffix_start = path.len() - SUFFIX_MAX;
+    while suffix_start < path.len() && !path.is_char_boundary(suffix_start) {
+        suffix_start += 1;
+    }
     // Advance to the next '/' so we don't cut mid-component
     let adjusted = path[suffix_start..]
         .find('/')
@@ -233,13 +236,26 @@ fn looks_like_session_id_prefix(selector: &str) -> bool {
 }
 
 fn collect_subagent_transcripts(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
+    let mut visited = std::collections::HashSet::new();
+    collect_subagent_transcripts_inner(dir, files, &mut visited)
+}
+
+fn collect_subagent_transcripts_inner(
+    dir: &Path,
+    files: &mut Vec<PathBuf>,
+    visited: &mut std::collections::HashSet<PathBuf>,
+) -> Result<()> {
     if !dir.exists() {
+        return Ok(());
+    }
+    let canonical = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    if !visited.insert(canonical) {
         return Ok(());
     }
     for entry in std::fs::read_dir(dir)?.flatten() {
         let path = entry.path();
         if path.is_dir() {
-            collect_subagent_transcripts(&path, files)?;
+            collect_subagent_transcripts_inner(&path, files, visited)?;
         } else if is_subagent_transcript_file(&path) {
             files.push(path);
         }
@@ -310,10 +326,7 @@ mod tests {
 
     #[test]
     fn decode_simple() {
-        assert_eq!(
-            decode_project_name("-Users-jamesbrink"),
-            "/Users/jamesbrink"
-        );
+        assert_eq!(decode_project_name("-Users-testuser"), "/Users/testuser");
     }
 
     #[test]
@@ -349,8 +362,8 @@ mod tests {
     #[test]
     fn decode_hidden_dir() {
         assert_eq!(
-            decode_project_name("-Users-jamesbrink-Projects-scriber--claude-worktrees"),
-            "/Users/jamesbrink/Projects/scriber/.claude/worktrees"
+            decode_project_name("-Users-testuser-Projects-scriber--claude-worktrees"),
+            "/Users/testuser/Projects/scriber/.claude/worktrees"
         );
     }
 
@@ -358,7 +371,7 @@ mod tests {
     fn display_name_worktree() {
         assert_eq!(
             display_project_name(
-                "/Users/jamesbrink/Projects/scriber/.claude/worktrees/strange-borg-c09522"
+                "/Users/testuser/Projects/scriber/.claude/worktrees/strange-borg-c09522"
             ),
             "scriber (worktree)"
         );
@@ -367,8 +380,8 @@ mod tests {
     #[test]
     fn display_name_normal() {
         assert_eq!(
-            display_project_name("/Users/jamesbrink/Projects/foo"),
-            "/Users/jamesbrink/Projects/foo"
+            display_project_name("/Users/testuser/Projects/foo"),
+            "/Users/testuser/Projects/foo"
         );
     }
 
@@ -379,7 +392,15 @@ mod tests {
 
     #[test]
     fn short_name_long() {
-        let long = "/Users/jamesbrink/Projects/utensils/scriber/.claude/worktrees/something";
+        let long = "/Users/testuser/Projects/utensils/scriber/.claude/worktrees/something";
+        let s = short_name(long);
+        assert!(s.starts_with('…'));
+        assert!(s.len() <= 55);
+    }
+
+    #[test]
+    fn short_name_handles_multibyte_utf8_without_panicking() {
+        let long = "/Users/testuser/Projects/日本語プロジェクト/café-résumé-very-long-name";
         let s = short_name(long);
         assert!(s.starts_with('…'));
         assert!(s.len() <= 55);

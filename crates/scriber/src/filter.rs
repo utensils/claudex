@@ -197,12 +197,15 @@ impl ResolvedFilter {
     }
 }
 
-/// Parse a `--since`/`--until` value into epoch milliseconds. A bare date
-/// resolves to the start of that UTC day for `--since` and the end of the day
-/// for `--until`, so an inclusive `--since D --until D` covers all of day D.
+/// Parse a `--since`/`--until` value into epoch milliseconds. Supports named
+/// presets (`today`, `yesterday`, `mtd`), relative spans (`7d`, `12h`, `2w`,
+/// `1mo`), RFC3339 timestamps, and bare `YYYY-MM-DD` dates.
 pub fn parse_when(value: &str, end_of_day: bool) -> Result<i64> {
     let v = value.trim();
 
+    if let Some(ms) = parse_named_when(v, end_of_day) {
+        return Ok(ms);
+    }
     if let Some(ms) = parse_relative(v) {
         return Ok(ms);
     }
@@ -217,17 +220,47 @@ pub fn parse_when(value: &str, end_of_day: bool) -> Result<i64> {
         };
         return Ok(date.and_time(time).and_utc().timestamp_millis());
     }
-    bail!("invalid date/time '{value}' (use YYYY-MM-DD, RFC3339, or a span like 7d/12h/2w)")
+    bail!(
+        "invalid date/time '{value}' (use YYYY-MM-DD, RFC3339, today/yesterday/mtd, or a span like 7d/12h/2w/1mo)"
+    )
+}
+
+fn parse_named_when(v: &str, end_of_day: bool) -> Option<i64> {
+    use chrono::Datelike;
+    let today = Utc::now().date_naive();
+    let date = match v.to_ascii_lowercase().as_str() {
+        "today" => today,
+        "yesterday" => today - Duration::days(1),
+        "mtd" | "month" => {
+            if end_of_day {
+                today
+            } else {
+                today.with_day(1)?
+            }
+        }
+        _ => return None,
+    };
+    let time = if end_of_day {
+        NaiveTime::from_hms_milli_opt(23, 59, 59, 999).unwrap()
+    } else {
+        NaiveTime::from_hms_opt(0, 0, 0).unwrap()
+    };
+    Some(date.and_time(time).and_utc().timestamp_millis())
 }
 
 fn parse_relative(v: &str) -> Option<i64> {
-    let (num, unit) = v.split_at(v.find(|c: char| c.is_alphabetic())?);
+    let idx = v.find(|c: char| c.is_alphabetic())?;
+    let (num, unit) = v.split_at(idx);
+    if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     let n: i64 = num.parse().ok()?;
-    let span = match unit {
-        "m" | "min" | "mins" => Duration::minutes(n),
-        "h" | "hr" | "hrs" => Duration::hours(n),
-        "d" | "day" | "days" => Duration::days(n),
-        "w" | "wk" | "wks" | "week" | "weeks" => Duration::weeks(n),
+    let span = match unit.to_ascii_lowercase().as_str() {
+        "m" | "min" | "mins" => Duration::try_minutes(n)?,
+        "h" | "hr" | "hrs" => Duration::try_hours(n)?,
+        "d" | "day" | "days" => Duration::try_days(n)?,
+        "w" | "wk" | "wks" | "week" | "weeks" => Duration::try_weeks(n)?,
+        "mo" | "mos" | "month" | "months" => Duration::try_days(n.checked_mul(30)?)?,
         _ => return None,
     };
     Some((Utc::now() - span).timestamp_millis())

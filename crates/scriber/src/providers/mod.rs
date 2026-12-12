@@ -98,6 +98,8 @@ pub struct ProviderRecord {
     pub pr_links: Vec<(i64, String, String, String)>,
     pub file_paths_modified: Vec<String>,
     pub thinking_block_count: u64,
+    /// Optional explicit reasoning/thinking token count when reported by the provider.
+    pub thinking_tokens: Option<u64>,
     pub stop_reason_counts: HashMap<String, u64>,
     pub attachments: Vec<(String, String)>,
     pub permission_modes: Vec<(String, String)>,
@@ -109,6 +111,10 @@ pub struct ProviderRecord {
     /// `cwd` inside the file). When non-empty it overrides the
     /// [`DiscoveredFile::project_display`] the enumerator guessed from the path.
     pub project_display: String,
+    /// Optional git repository URL / slug embedded in the transcript metadata
+    /// (used by the canonical project/worktree normalizer when the worktree
+    /// has already been deleted from disk).
+    pub repo_remote: Option<String>,
     /// Provider-scoped logical source id. Existing providers leave this empty.
     pub source_key: Option<String>,
     /// Cost already computed by the provider (Pi reports per-message cost). When

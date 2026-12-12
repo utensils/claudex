@@ -188,11 +188,9 @@ fn load_jsonl(text: &str) -> Result<(Value, Vec<Value>)> {
             continue;
         };
         if let Some(id) = v["$rewindTo"].as_str() {
-            let pos = messages
-                .iter()
-                .position(|m| m["id"].as_str() == Some(id))
-                .unwrap_or(0);
-            messages.truncate(pos);
+            if let Some(pos) = messages.iter().position(|m| m["id"].as_str() == Some(id)) {
+                messages.truncate(pos);
+            }
         } else if v["$set"].is_object() {
             if let Some(replacement) = v["$set"]["messages"].as_array() {
                 messages = replacement.clone();
@@ -231,13 +229,14 @@ fn load_jsonl(text: &str) -> Result<(Value, Vec<Value>)> {
                 messages.retain(|m| !ids.contains(&m["id"]));
             }
             if let Some(ids) = patch["orderIds"].as_array() {
-                let mut ordered = Vec::new();
+                let mut ordered = Vec::with_capacity(messages.len());
                 for id in ids {
                     if let Some(pos) = messages.iter().position(|m| &m["id"] == id) {
                         ordered.push(messages.remove(pos));
                     }
                 }
-                messages.extend(ordered);
+                ordered.extend(messages);
+                messages = ordered;
             }
         } else if v["id"].is_string() && v["type"].is_string() {
             if let Some(old) = messages.iter_mut().find(|m| m["id"] == v["id"]) {
