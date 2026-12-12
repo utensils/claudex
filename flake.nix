@@ -1,5 +1,5 @@
 {
-  description = "claudex — query, search, and analyze Claude Code sessions";
+  description = "scriber — query, search, and analyze AI coding agent sessions";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -29,6 +29,8 @@
 
       systems = [
         "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
         "aarch64-darwin"
       ];
 
@@ -54,7 +56,28 @@
 
           craneLib = (inputs.crane.mkLib pkgs).overrideToolchain rustToolchain;
 
-          src = craneLib.path ./.;
+          src = lib.cleanSourceWith {
+            src = craneLib.path ./.;
+            filter =
+              path: type:
+              let
+                relPath = lib.removePrefix (toString ./. + "/") (toString path);
+              in
+              !(
+                lib.hasPrefix "website" relPath
+                || lib.hasPrefix "assets" relPath
+                || lib.hasPrefix "packaging" relPath
+                || lib.hasPrefix "target" relPath
+              )
+              && (
+                craneLib.filterCargoSources path type
+                || relPath == ".claude"
+                || relPath == ".claude/skills"
+                || lib.hasPrefix ".claude/skills/" relPath
+                || relPath == "crates/scriber/README.md"
+                || relPath == "crates/scriber-cli/README.md"
+              );
+          };
 
           darwinInputs = lib.optionals pkgs.stdenv.isDarwin [
             pkgs.libiconv
@@ -64,13 +87,13 @@
           # crates inherit the product version that release-plz maintains in
           # [workspace.package].
           workspaceToml = builtins.fromTOML (builtins.readFile ./Cargo.toml);
-          cliCargoToml = builtins.fromTOML (builtins.readFile ./crates/claudex-cli/Cargo.toml);
+          cliCargoToml = builtins.fromTOML (builtins.readFile ./crates/scriber-cli/Cargo.toml);
 
-          claudexMeta = {
+          scriberMeta = {
             description = cliCargoToml.package.description;
             homepage = workspaceToml.workspace.package.homepage;
             license = lib.licenses.mit;
-            mainProgram = "claudex";
+            mainProgram = "scriber";
             maintainers = [
               {
                 name = "James Brink";
@@ -84,12 +107,12 @@
 
           commonArgs = {
             inherit src;
-            pname = "claudex";
+            pname = "scriber";
             version = workspaceToml.workspace.package.version;
             strictDeps = true;
             buildInputs = darwinInputs;
-            meta = claudexMeta;
-            cargoExtraArgs = "-p claudex-cli --bin claudex";
+            meta = scriberMeta;
+            cargoExtraArgs = "-p scriber-cli --bin scriber";
           }
           // lib.optionalAttrs pkgs.stdenv.isDarwin {
             # On Darwin the Xcode clang invoked by crane can't find Nix-provided
@@ -101,10 +124,13 @@
 
           cargoArtifacts = craneLib.buildDepsOnly commonArgs;
 
-          claudex = craneLib.buildPackage (
+          scriber = craneLib.buildPackage (
             commonArgs
             // {
               inherit cargoArtifacts;
+              postInstall = ''
+                ln -s scriber "$out/bin/claudex"
+              '';
             }
           );
         in
@@ -112,19 +138,20 @@
           _module.args.pkgs = pkgs;
 
           packages = {
-            inherit claudex;
-            default = claudex;
+            inherit scriber;
+            claudex = scriber;
+            default = scriber;
           };
 
           apps.default = {
             type = "app";
-            program = "${claudex}/bin/claudex";
-            meta = claudexMeta;
+            program = "${scriber}/bin/scriber";
+            meta = scriberMeta;
           };
 
           devshells.default = {
             motd = ''
-              {202}claudex{reset} — query, search, and analyze Claude Code sessions ({bold}${system}{reset})
+              {202}scriber{reset} — query, search, and analyze AI coding agent sessions ({bold}${system}{reset})
               $(type menu &>/dev/null && menu)
             '';
 
@@ -135,6 +162,7 @@
               pkgs.git
               pkgs.gh
               pkgs.jq
+              pkgs.sqlite
               # Docs site (VitePress, Tailwind v4, Vue 3) lives in ./website.
               # prettier is a devDependency installed by `bun install`.
               pkgs.bun
@@ -158,14 +186,14 @@
               {
                 category = "build";
                 name = "build";
-                help = "cargo build -p claudex-cli --bin claudex (debug)";
-                command = "cargo build -p claudex-cli --bin claudex \"$@\"";
+                help = "cargo build -p scriber-cli --bin scriber (debug)";
+                command = "cargo build -p scriber-cli --bin scriber \"$@\"";
               }
               {
                 category = "build";
                 name = "build-release";
-                help = "cargo build --release -p claudex-cli --bin claudex";
-                command = "cargo build --release -p claudex-cli --bin claudex \"$@\"";
+                help = "cargo build --release -p scriber-cli --bin scriber";
+                command = "cargo build --release -p scriber-cli --bin scriber \"$@\"";
               }
               {
                 category = "check";
@@ -207,7 +235,8 @@
                   cargo check --workspace --all-targets
                   cargo clippy --workspace --all-targets -- -D warnings
                   cargo test --workspace
-                  cargo build --release -p claudex-cli --bin claudex
+                  cargo build --release -p scriber-cli --bin scriber
+                  scripts/release/check-release-contract.sh
                 '';
               }
               {
@@ -231,9 +260,9 @@
               }
               {
                 category = "run";
-                name = "claudex";
-                help = "run claudex";
-                command = "cargo run -p claudex-cli --bin claudex -- \"$@\"";
+                name = "scriber";
+                help = "run scriber";
+                command = "cargo run -p scriber-cli --bin scriber -- \"$@\"";
               }
               {
                 category = "docs";

@@ -1,13 +1,13 @@
 # Quickstart
 
 This is the five-minute tour. It assumes you've
-[installed claudex](/guide/installation) and run at least one of Claude Code,
+[installed scriber](/guide/installation) and run at least one of Claude Code,
 OpenAI Codex, GitHub Copilot, Pi, or OpenClaw locally so there are transcripts to index.
 
 ## 1. See the dashboard
 
 ```bash
-claudex summary
+scriber stats
 ```
 
 You'll get one screenful: total sessions, today/this-week counts, cost totals,
@@ -22,11 +22,11 @@ runs reuse the index (5-minute staleness window), so they're near-instant.
 Every report spans all six providers by default. Narrow with `--provider`:
 
 ```bash
-claudex cost --provider codex          # just OpenAI Codex
-claudex cost --provider copilot        # just GitHub Copilot CLI
-claudex sessions --provider pi         # just Pi
-claudex search "timeout" --provider openclaw --json
-claudex cost --provider claude,codex   # Claude + Codex combined
+scriber cost --provider codex          # just OpenAI Codex
+scriber cost --provider copilot        # just GitHub Copilot CLI
+scriber sessions --provider pi         # just Pi
+scriber search "timeout" --provider openclaw --json
+scriber cost --provider claude,codex   # Claude + Codex combined
 ```
 
 See [Providers & filtering](/guide/providers) for the full filter set.
@@ -34,7 +34,7 @@ See [Providers & filtering](/guide/providers) for the full filter set.
 ## 3. Cost, by project
 
 ```bash
-claudex cost --limit 10
+scriber cost --limit 10
 ```
 
 Aggregates token usage across every session in each project and every provider,
@@ -50,8 +50,8 @@ Add `--per-session` to break it out by individual session,
 ## 4. Full-text search
 
 ```bash
-claudex search "schema migration"
-claudex search serde --project claudex --limit 5
+scriber search "schema migration"
+scriber search serde --project scriber --limit 5
 ```
 
 Uses SQLite's FTS5 virtual table. Case-insensitive by default; pass
@@ -64,21 +64,21 @@ line with the query highlighted.
 ## 5. Tool and model usage
 
 ```bash
-claudex tools --limit 15     # How often you reach for Bash, Edit, Read, ...
-claudex models               # Calls, token usage, cost per model
+scriber stats --tools --limit 15     # How often you reach for Bash, Edit, Read, ...
+scriber cost --by model               # Calls, token usage, cost per model
 ```
 
 ## 6. Export a session
 
 ```bash
 # Find a recent session and grab its prefix
-claudex sessions --limit 5
+scriber sessions --limit 5
 
 # Export as Markdown (default)
-claudex export e1a2f4 --output my-session.md
+scriber export e1a2f4 --output my-session.md
 
 # Or as JSON
-claudex export e1a2f4 --format json --output my-session.json
+scriber export e1a2f4 --format json --output my-session.json
 ```
 
 The selector matches by session-ID prefix _or_ by project name (substring).
@@ -90,11 +90,11 @@ Every report supports `--json`:
 
 ```bash
 # Top three cost projects, numeric only
-claudex cost --json --limit 3 \
+scriber cost --json --limit 3 \
   | jq '.[] | {project, cost_usd}'
 
 # p95 turn duration for one project
-claudex turns --project claudex --json \
+scriber stats --turns --project scriber --json \
   | jq '.[0].p95_duration_ms'
 ```
 
@@ -104,13 +104,13 @@ When you want structured output from a running Claude Code session:
 
 ```bash
 # In one shell
-claudex watch
+scriber watch
 
 # In another shell
-claude --debug-file ~/.claudex/debug/latest.log
+claude --debug-file ~/.scriber/debug/latest.log
 ```
 
-claudex watches the debug log, formats tool calls, and inserts a banner every
+scriber watches the debug log, formats tool calls, and inserts a banner every
 time `claude` starts a new session (which truncates the log).
 
 See [Watch mode](/guide/watch) for details.

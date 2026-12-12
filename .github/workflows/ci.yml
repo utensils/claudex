@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -19,7 +26,7 @@ jobs:
           bun-version: latest
       - name: Install docs dependencies
         working-directory: website
-        run: bun install
+        run: bun install --frozen-lockfile
       - name: Check docs formatting
         working-directory: website
         run: bun run fmt:check
@@ -76,7 +83,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --release -p claudex-cli --bin claudex
+      - run: cargo build --release -p scriber-cli --bin scriber
 
   package:
     runs-on: ubuntu-latest
@@ -87,13 +94,16 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check release contract
-        run: scripts/release/check-release-contract.sh
-      - run: cargo package -p claudex --locked
-      # `claudex-cli` depends on the same-version `claudex` library crate.
+        run: |
+          scripts/release/check-release-contract.sh
+          scripts/release/sync-release-pr.sh
+          git diff --exit-code
+      - run: cargo package -p scriber --locked
+      # `scriber-cli` depends on the same-version `scriber` library crate.
       # Before release, that exact library version is not on crates.io yet, so
       # a verified CLI package is only possible in the publish job after the
       # library crate has been published and resolved.
-      - run: cargo package -p claudex-cli --list --locked
+      - run: cargo package -p scriber-cli --list --locked
 
   coverage:
     runs-on: ubuntu-latest

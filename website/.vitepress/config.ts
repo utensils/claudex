@@ -2,10 +2,10 @@ import { defineConfig } from 'vitepress'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  title: 'claudex',
+  title: 'scriber',
   description:
-    'Query, search, and analyze Claude Code, OpenAI Codex, Pi, and OpenClaw sessions from the command line. A Rust CLI that indexes all four providers into one SQLite database and exposes reports as subcommands.',
-  base: '/claudex/',
+    'Query, search, and analyze coding agent sessions across 21 harnesses (Claude Code, Codex, Antigravity, Cursor, Copilot, Goose, Zed, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo, Kilo, Droid, Kiro, Vibe, Crush, OpenHands, OpenClaw) from one fast Rust CLI.',
+  base: '/scriber/',
 
   vite: {
     plugins: [tailwindcss()],
@@ -15,19 +15,20 @@ export default defineConfig({
   },
 
   head: [
-    [
-      'link',
-      { rel: 'icon', href: '/claudex/favicon.svg', type: 'image/svg+xml' },
-    ],
+    ['link', { rel: 'icon', href: '/scriber/logo.jpg', type: 'image/jpeg' }],
     ['meta', { name: 'theme-color', content: '#D97757' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:title', content: 'claudex' }],
+    ['meta', { property: 'og:title', content: 'scriber' }],
+    [
+      'meta',
+      { property: 'og:image', content: 'https://utensils.io/scriber/logo.jpg' },
+    ],
     [
       'meta',
       {
         property: 'og:description',
         content:
-          'Query, search, and analyze Claude Code, OpenAI Codex, Pi, and OpenClaw sessions from the command line.',
+          'Query, search, and analyze coding agent sessions across 21 harnesses with git worktree rollup and zstd-compressed SQLite + FTS5.',
       },
     ],
   ],
@@ -42,12 +43,12 @@ export default defineConfig({
   },
 
   sitemap: {
-    hostname: 'https://utensils.github.io/claudex/',
+    hostname: 'https://utensils.github.io/scriber/',
   },
 
   themeConfig: {
-    logo: '/favicon.svg',
-    siteTitle: 'claudex',
+    logo: '/logo.jpg',
+    siteTitle: 'scriber',
 
     nav: [
       { text: 'Guide', link: '/guide/' },
@@ -58,11 +59,11 @@ export default defineConfig({
         items: [
           {
             text: 'Changelog',
-            link: 'https://github.com/utensils/claudex/releases',
+            link: 'https://github.com/utensils/scriber/releases',
           },
           {
             text: 'crates.io',
-            link: 'https://crates.io/crates/claudex-cli',
+            link: 'https://crates.io/crates/scriber-cli',
           },
         ],
       },
@@ -73,14 +74,14 @@ export default defineConfig({
         {
           text: 'Getting Started',
           items: [
-            { text: 'What is claudex?', link: '/guide/' },
+            { text: 'What is scriber?', link: '/guide/' },
             { text: 'Installation', link: '/guide/installation' },
             { text: 'Quickstart', link: '/guide/quickstart' },
             { text: 'How it works', link: '/guide/architecture' },
           ],
         },
         {
-          text: 'Using claudex',
+          text: 'Using scriber',
           items: [
             { text: 'Providers & filtering', link: '/guide/providers' },
             { text: 'The index', link: '/guide/indexing' },
@@ -92,7 +93,7 @@ export default defineConfig({
         },
         {
           text: 'Integrations',
-          items: [{ text: 'Claude Code Skill', link: '/guide/skill' }],
+          items: [{ text: 'Agent Skills', link: '/guide/skill' }],
         },
         {
           text: 'Reference',
@@ -104,29 +105,27 @@ export default defineConfig({
       ],
       '/commands/': [
         {
-          text: 'Commands',
+          text: 'Core Commands',
           items: [
             { text: 'Overview', link: '/commands/' },
-            { text: 'summary', link: '/commands/summary' },
+            { text: 'projects', link: '/commands/projects' },
             { text: 'sessions', link: '/commands/sessions' },
-            { text: 'session', link: '/commands/session' },
-            { text: 'cost', link: '/commands/cost' },
+            { text: 'show', link: '/commands/show' },
             { text: 'search', link: '/commands/search' },
-            { text: 'tools', link: '/commands/tools' },
-            { text: 'models', link: '/commands/models' },
-            { text: 'turns', link: '/commands/turns' },
-            { text: 'prs', link: '/commands/prs' },
-            { text: 'files', link: '/commands/files' },
-            { text: 'providers', link: '/commands/providers' },
-            { text: 'timeline', link: '/commands/timeline' },
-            { text: 'budget', link: '/commands/budget' },
-            { text: 'activity', link: '/commands/activity' },
+            { text: 'cost', link: '/commands/cost' },
+            { text: 'stats', link: '/commands/stats' },
             { text: 'export', link: '/commands/export' },
+            { text: 'sync', link: '/commands/sync' },
+          ],
+        },
+        {
+          text: 'System',
+          items: [
+            { text: 'mcp', link: '/commands/mcp' },
             { text: 'watch', link: '/commands/watch' },
-            { text: 'index', link: '/commands/index-cmd' },
-            { text: 'update', link: '/commands/update' },
-            { text: 'completions', link: '/commands/completions' },
             { text: 'skills', link: '/commands/skills' },
+            { text: 'completions', link: '/commands/completions' },
+            { text: 'update', link: '/commands/update' },
           ],
         },
       ],
@@ -146,7 +145,7 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/utensils/claudex' },
+      { icon: 'github', link: 'https://github.com/utensils/scriber' },
     ],
 
     search: {
@@ -160,7 +159,7 @@ export default defineConfig({
     },
 
     editLink: {
-      pattern: 'https://github.com/utensils/claudex/edit/main/website/:path',
+      pattern: 'https://github.com/utensils/scriber/edit/main/website/:path',
       text: 'Edit this page on GitHub',
     },
 

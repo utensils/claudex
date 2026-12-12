@@ -1,6 +1,6 @@
 # Pricing model
 
-All costs in claudex are **approximate**. They come from published per-model
+All costs in scriber are **approximate**. They come from published per-model
 pricing tiers applied to the token-usage blocks recorded in each session — or,
 for providers that report their own cost, from that figure directly.
 
@@ -8,7 +8,7 @@ Anthropic, OpenAI, Google, and xAI text-token rates last verified November 18, 2
 are API-equivalent list-price estimates, not ChatGPT or Claude subscription
 charges.
 
-Source of truth: `crates/claudex/src/types.rs`, `ModelPricing::for_model`.
+Source of truth: `crates/scriber/src/types.rs`, `ModelPricing::for_model`.
 
 ## Anthropic (Claude) tiers
 
@@ -43,15 +43,15 @@ transcripts do not distinguish five-minute from one-hour cache creation. See Ant
 [model overview](https://platform.claude.com/docs/en/about-claude/models/overview).
 
 Haiku 5.5 requests above 100K prompt tokens cost $0.50 input, $2.50 output,
-$0.625 five-minute cache write, and $0.05 cache read per MTok. Claudex uses
+$0.625 five-minute cache write, and $0.05 cache read per MTok. Scriber uses
 the short-context estimate: session totals do not retain request boundaries
 reliably enough to choose a band. A million-token session can contain many
 short requests. Provider-reported costs remain authoritative when available.
 
 ## OpenAI (`gpt-*`) tiers
 
-OpenAI models carry many sub-tiers. claudex matches the **most specific** name
-first, falling back to a base `gpt-5` / `gpt-4o` rate. Claudex currently uses
+OpenAI models carry many sub-tiers. scriber matches the **most specific** name
+first, falling back to a base `gpt-5` / `gpt-4o` rate. Scriber currently uses
 the **Standard short-context** schedule because provider transcripts do not
 record the billing context-length band. For OpenAI models the
 **cache-read** rate is the posted "cached input" rate. For GPT-5.6 and later,
@@ -136,7 +136,7 @@ GPT-6 rates are from the [official pricing table](https://developers.openai.com/
 For GPT-6 requests above 272K input tokens, OpenAI doubles input and cache
 rates and multiplies output rates by 1.5. Batch and Flex cost 50% of Standard;
 Fast mode costs 2x the applicable rates; GPT-6.1 Sol Ultrafast costs 6x, and
-GPT-6.2 Ultrafast costs 3x through February 28, 2027, then 6x. Claudex uses Standard short-context
+GPT-6.2 Ultrafast costs 3x through February 28, 2027, then 6x. Scriber uses Standard short-context
 estimates because its aggregated usage does not reliably retain these billing
 conditions; it does not apply a request threshold to session totals.
 
@@ -155,7 +155,7 @@ OpenAI also publishes these higher **Standard long-context** rates:
 | `gpt-5.6-luna`  | $0.40 / MTok  | $1.80 / MTok  | $0.50 / MTok  | $0.04 / MTok |
 
 These are documented for completeness but cannot be selected reliably from
-the local transcript data, so claudex estimates long-context sessions at the
+the local transcript data, so scriber estimates long-context sessions at the
 short-context rates above. Batch, Flex, Priority, and regional-processing
 adjustments are likewise outside the transcript-derived estimate.
 
@@ -165,7 +165,7 @@ rate. Pi-reported sessions use Pi's own cost instead — see below.)
 
 ## Google Gemini tiers
 
-For supported Gemini model IDs, claudex estimates paid-tier Standard **text** token
+For supported Gemini model IDs, scriber estimates paid-tier Standard **text** token
 costs using [Google's current rate card](https://aistudio.google.com/docs/pricing).
 Gemini 4 Carbon and Argon rates are promotional through November 30, 2026
 ($4.00 input, $20.00 output, $0.20 cache read from December 1). Gemini 3.6–3.8
@@ -209,7 +209,7 @@ global-endpoint rates for prompts below 200K tokens:
 | `grok-4.3`, `grok-4.20-0309-reasoning`, `grok-4.20-0309-non-reasoning`, `grok-4.20-multi-agent-0309` | $1.25 / MTok | $2.50 / MTok | $0.20 / MTok |
 | `grok-build-0.1`                                                                                     | $1.00 / MTok | $2.00 / MTok | $0.20 / MTok |
 
-Claudex uses the uncached input rate for cache creation. Requests at or above 200K use higher rates; regional,
+Scriber uses the uncached input rate for cache creation. Requests at or above 200K use higher rates; regional,
 fast, and tool charges are outside the transcript-derived estimate.
 
 ## Tier detection
@@ -260,9 +260,9 @@ unrecognized names are not charged. Note that the display
 
 Research verified October 21, 2026. A requested speed, current configuration,
 subscription allowance, and the tier actually used are different evidence.
-Claudex never applies today's speed setting to historical requests.
+Scriber never applies today's speed setting to historical requests.
 
-| Harness / record                    | What can be recovered                                                                                                                                   | Claudex calculation                                                                                                                                      |
+| Harness / record                    | What can be recovered                                                                                                                                   | Scriber calculation                                                                                                                                      |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex CLI and desktop rollout JSONL | Token counts and model; sampled desktop `turn_context` and `token_count` records have no service tier. The upstream request to persist it remains open. | Standard API-equivalent estimate; no inferred fast/ultrafast surcharge.                                                                                  |
 | Claude Code                         | Assistant `message.usage.speed` records `fast` or `standard`; `service_tier` is a separate field.                                                       | Explicit fast-token subsets use the supported Opus or Fable/Mythos 5.2 fast rate, including mixed-speed sessions. Missing speed stays at standard rates. |
@@ -284,7 +284,7 @@ requests. Neither current `config.toml` nor model names establish past speed.
 
 Anthropic explicitly documents
 [`usage.speed`](https://platform.claude.com/docs/en/build-with-claude/fast-mode#checking-which-speed-was-used)
-as the actual speed. Claudex stores the fast-token subset alongside computed
+as the actual speed. Scriber stores the fast-token subset alongside computed
 costs, so automatic repricing preserves mixed-speed estimates even after the
 source transcript is deleted. Existing readable Claude transcripts are reparsed
 on upgrade; retained rows without a stored speed breakdown remain standard
@@ -294,7 +294,7 @@ For future custom harness integrations, persist the response ID, model,
 request timestamp, per-request token buckets, actual response tier/speed,
 and provider cost when available. Keep response tier separate from requested
 speed, numerical throughput, and reasoning effort. OpenAI tier metadata absent
-from the supported Codex rollout shape is currently not consumed by claudex;
+from the supported Codex rollout shape is currently not consumed by scriber;
 adding a tier to a custom log alone does not enable tier-aware OpenAI pricing.
 
 The [Codex pricing documentation](https://learn.chatgpt.com/docs/pricing)
@@ -302,13 +302,13 @@ lists different multipliers for different accounting units: Fast consumes
 included subscription usage at **2.5x**, but purchased credits and Enterprise
 pay-as-you-go usage at **2x**. Supported Astra/Sol Ultrafast modes use **8x**
 included usage and **6x** purchased-credit/pay-as-you-go usage. These are not
-multipliers on raw recorded token counts. Claudex's USD estimate does not
+multipliers on raw recorded token counts. Scriber's USD estimate does not
 represent subscription dollars spent or a percentage of an account allowance.
 
 ## Provider-supplied cost
 
 Pi computes a cost for every assistant message (and reports `$0` for local
-Ollama models), and OpenClaw records a running total per trajectory. claudex
+Ollama models), and OpenClaw records a running total per trajectory. scriber
 **trusts those figures** rather than re-deriving them from the tier table — so
 a Pi or OpenClaw session's cost reflects the figure the harness recorded,
 including free local inference. Internally this is `ModelSessionStats::embedded_cost`,
@@ -317,7 +317,7 @@ which the index uses in place of `cost_for_model` when present.
 ## GitHub Copilot
 
 Copilot is subscription-billed by **premium requests**, not per-token USD, so
-claudex prices Copilot CLI sessions from the rate card like Claude/Codex — the
+scriber prices Copilot CLI sessions from the rate card like Claude/Codex — the
 USD figure is an **API-equivalent estimate** of what the same tokens would cost
 at list price, not what GitHub billed. The premium-request count is preserved
 in the session's `extras`. VS Code Copilot Chat stores no token counts locally
@@ -329,12 +329,12 @@ in the session's `extras`. VS Code Copilot Chat stores no token counts locally
 Every `token_usage` row records a **`cost_source`**: `computed` (priced from the
 tiers above) or `provider` (a figure the provider reported — Pi and OpenClaw
 today). The binary also carries a **`PRICING_REVISION`** that is bumped whenever
-the rate card changes. On the next run after an upgrade, claudex reprices every
+the rate card changes. On the next run after an upgrade, scriber reprices every
 `computed` row **in place** with the current tiers and stamps the new revision,
 so the one-off pass runs exactly once. `provider` rows are never touched, so
 provider-billed figures (including `$0` local models) are preserved.
 
-This is the non-destructive counterpart to `claudex index --force`: that command
+This is the non-destructive counterpart to `scriber sync --rebuild`: that command
 deletes and rebuilds from disk and so **cannot** recover archived/retained
 sessions, whereas the reprice updates retained rows too. No action is required —
 new and existing indexes converge on the same rates automatically.
@@ -369,14 +369,14 @@ within one rollout remain an estimation limitation.
 - **Incomplete billing conditions.** OpenAI speed tiers, long-context bands,
   regional surcharges, batch pricing, and discounts are not reconstructed.
 - **No historical pricing.** If tiers change, old sessions are priced at
-  _current_ rates. Claudex doesn't store a rate card.
+  _current_ rates. Scriber doesn't store a rate card.
 - **No free tier / promo credits.** These are invoicing concerns; they don't
   show up in the API response.
 - **Cache-read estimate.** Cache reads don't always correspond to billable
-  tokens 1:1 in every context. Claudex prices them at the posted rate, which
+  tokens 1:1 in every context. Scriber prices them at the posted rate, which
   is a close upper bound.
 
-For authoritative billing, use Anthropic's console. Claudex is for relative
+For authoritative billing, use Anthropic's console. Scriber is for relative
 comparisons — "which project costs more", "which model tier am I leaning on",
 "how does this week compare to last" — where the model-agnostic math is
 accurate enough.

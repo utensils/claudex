@@ -1,95 +1,122 @@
-# claudex
+<p align="center">
+  <img src="assets/logo.jpg" alt="scriber logo" width="220" />
+</p>
 
-[![CI](https://github.com/utensils/claudex/actions/workflows/ci.yml/badge.svg)](https://github.com/utensils/claudex/actions/workflows/ci.yml)
-[![Deploy Docs](https://github.com/utensils/claudex/actions/workflows/pages.yml/badge.svg)](https://github.com/utensils/claudex/actions/workflows/pages.yml)
-[![codecov](https://codecov.io/gh/utensils/claudex/graph/badge.svg)](https://codecov.io/gh/utensils/claudex)
+<h1 align="center">scriber</h1>
 
-**Query, search, and analyze your Claude Code, OpenAI Codex, GitHub Copilot, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, and OpenClaw sessions from the command line.**
+<p align="center">
+  <a href="https://github.com/utensils/scriber/actions/workflows/ci.yml"><img src="https://github.com/utensils/scriber/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/utensils/scriber/actions/workflows/pages.yml"><img src="https://github.com/utensils/scriber/actions/workflows/pages.yml/badge.svg" alt="Deploy Docs" /></a>
+  <a href="https://codecov.io/gh/utensils/scriber"><img src="https://codecov.io/gh/utensils/scriber/graph/badge.svg" alt="codecov" /></a>
+</p>
 
-claudex reads the local transcripts of eleven coding agents — Claude Code (`~/.claude/projects/`), OpenAI Codex (`~/.codex/`), GitHub Copilot CLI (`~/.copilot/session-state/`), VS Code Copilot Chat (VS Code `workspaceStorage`), Pi (`~/.pi/agent/`), OMP (`~/.omp/agent/sessions/`), Gemini CLI (`~/.gemini/tmp/`), OpenCode (`~/.local/share/opencode/`), Cline (SDK and VS Code tasks), Roo Code (VS Code tasks), and OpenClaw (`${OPENCLAW_STATE_DIR:-~/.openclaw}`) — indexes them into a single SQLite database at `~/.claudex/index.db`, and exposes reports as subcommands. Every report spans all eleven providers by default; narrow with `--provider` and the shared `--since`/`--until`/`--model` filters. The index is **additive**: sessions you archive or delete from disk stay in your history. Every read command supports `--json` (with a `provider` key per row); Claude reports also support `--no-index`.
+**Query, search, and analyze coding agent sessions across 21 harnesses from one fast CLI.**
 
-![demo](assets/demo.gif)
+`scriber` indexes local transcripts from **21 coding-agent harnesses** — Claude Code, OpenAI Codex, Antigravity, Cursor, GitHub Copilot CLI, VS Code Copilot Chat, Goose, Zed, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, Kilo Code, Factory Droid, Kiro, Mistral Vibe, Crush, OpenHands, and OpenClaw — into a single zstd-compressed SQLite + FTS5 database at `~/.scriber/index.db`.
 
-📚 **Docs:** <https://utensils.io/claudex/> — guide, per-command reference, index schema, pricing.
+- **Git-first worktree normalization**: Automatically rolls up linked git worktrees, subdirectories, and deleted worktree paths into their canonical base repository (`scriber projects --worktrees`).
+- **Additive & retentive**: Sessions archived or deleted from disk stay indexed and exportable (`present_on_disk=0`).
+- **Fast & compact**: Parallel wave ingestion, zstd-compressed message storage, contentless FTS5, and millisecond warm queries.
+- **Scriptable**: Every reporting command supports `--json`, `--provider`, `--model`, `--since`/`--until` (`today`, `yesterday`, `mtd`, `7d`, `2w`, `1mo`, or dates), and `--on-disk-only`.
+
+📚 **Docs:** <https://utensils.io/scriber/> — guide, per-command reference, index schema, pricing.
 
 ---
 
 ## Quickstart
 
 ```bash
-claudex summary                              # dashboard: sessions, cost, top projects, model mix
-claudex cost --provider codex --since 30d    # Codex spend over the last 30 days
-claudex sessions --limit 10                  # recent sessions across every provider
-claudex session 3f2a1b                       # drill into one session (ID prefix or project name)
-claudex search "migration"                   # full-text search across all transcripts
-claudex search "migration" --tool Bash --context 1
-claudex cost --per-session                   # token & cost breakdown
-claudex export 3f2a1b --format markdown > session.md
-claudex providers                            # provider roots, sync state, retention
-claudex timeline --since 30d                 # daily usage trend
-claudex budget --monthly 250                 # budget burn and projection
-claudex activity --since 24h                 # recent sessions, PRs, files, slow turns
-claudex skills install                       # install the agent skill for Claude Code/Codex/Pi/OpenClaw
+scriber                                      # instant 7-day executive dashboard
+scriber projects --worktrees                 # canonical repos with rolled-up worktrees
+scriber cost --by model --since 30d          # spend & tokens grouped by model
+scriber cost --by provider --since 30d       # compare spend across all 21 harnesses
+scriber cost --budget 250                    # monthly budget burn and projection
+scriber sessions --provider claude,codex,antigravity -l 10
+scriber show 3f2a1b --messages               # inspect one session in full (with transcript)
+scriber search "migration" --context 1       # full-text search across all providers
+scriber stats --prs --since 30d              # sessions linked to GitHub PRs
+scriber stats --tools --since 2w             # tool call frequencies
+scriber stats --timeline --weekly --limit 12 # weekly usage trend
+scriber export 3f2a1b --json > session.json  # export live or retained sessions
+scriber sync --status                        # read-only provider & index health
+scriber skills install --global --target agents
 ```
 
-See the [flag support matrix](https://utensils.io/claudex/commands/) for per-command `--json` / `--no-index` coverage.
+## Additional session directories & config
 
-## Additional session directories
-
-Keep standard discovery and add any number of transcript directories per provider:
+Keep standard discovery and add any number of transcript directories per provider, worktree overrides, or a default monthly budget:
 
 ```bash
-claudex --session-dir omp=/path/to/extra/sessions index
-claudex --config /path/to/config.json sessions --provider opencode --json
+scriber --session-dir omp=/path/to/extra/sessions sync
+scriber --config /path/to/config.json sessions --provider opencode --json
 ```
 
-Persistent configuration lives in `~/.claudex/config.json` (or `$CLAUDEX_DIR/config.json`); select another file with `--config` or `CLAUDEX_CONFIG`. See [provider configuration](https://utensils.io/claudex/guide/providers#additional-session-directories) for the JSON format and provider layouts.
+Persistent configuration lives in `~/.scriber/config.json` (or `$SCRIBER_DIR/config.json`; override with `--config` or `SCRIBER_CONFIG`):
+
+```json
+{
+  "providers": {
+    "omp": { "session_dirs": ["/path/to/extra/sessions"] }
+  },
+  "projects": {
+    "/tmp/my-worktree-*": "/Users/me/Projects/main-repo"
+  },
+  "monthly_budget_usd": 250.0,
+  "pricing_overrides": {
+    "qwen-*": { "input_per_mtok": 0.5, "output_per_mtok": 1.5 }
+  },
+  "watch_alerts": {
+    "thresholds_pct": [75, 90, 100],
+    "notify": true
+  }
+}
+```
 
 ## Install
 
-Pick one. All four paths are covered in depth in the [installation guide](https://utensils.io/claudex/guide/installation) — pinning, module inputs, verification.
+Pick one. All paths are covered in depth in the [installation guide](https://utensils.io/scriber/guide/installation).
 
 ### Install script — macOS + Linux
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/utensils/claudex/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/utensils/scriber/main/install.sh | sh
 ```
 
-Fetches a prebuilt, stripped, SHA256-verified binary into `~/.local/bin/claudex`. Override with `CLAUDEX_VERSION=v0.16.1` or `CLAUDEX_INSTALL_DIR=/usr/local/bin`. <!-- x-release-plz-version -->
+Fetches a prebuilt, stripped, SHA256-verified binary into `~/.local/bin/scriber`. Override with `SCRIBER_VERSION=v0.16.1` or `SCRIBER_INSTALL_DIR=/usr/local/bin`. <!-- x-release-plz-version -->
 
 ### Cargo
 
 ```bash
-cargo install claudex-cli
+cargo install scriber-cli
 ```
 
 ### Library
 
 ```toml
 [dependencies]
-claudex = "0.16.1" # x-release-plz-version
+scriber = "0.16.1" # x-release-plz-version
 ```
 
 ```rust
-use claudex::api::{Claudex, Filter};
+use scriber::api::{Scriber, Filter};
 
 fn main() -> anyhow::Result<()> {
-    let mut claudex = Claudex::new()?;
-    let summary = claudex.summary(Filter::default())?;
-    println!("{} sessions", summary.total_sessions);
+    let mut scriber = Scriber::new()?;
+    let projects = scriber.projects(None, Filter::default(), 10)?;
+    println!("{} canonical projects", projects.len());
     Ok(())
 }
 ```
 
 The library returns typed report structs; terminal tables, color, completions,
-and self-update live in the `claudex-cli` package.
+and self-update live in the `scriber-cli` package.
 
 ### AUR — Arch Linux
 
 ```bash
-paru -S claudex-bin      # prebuilt binary (fastest)
-paru -S claudex          # build from source
-paru -S claudex-git      # track main HEAD
+paru -S scriber-bin      # prebuilt binary (fastest)
+paru -S scriber          # build from source
+paru -S scriber-git      # track main HEAD
 ```
 
 Maintained in-tree at [`packaging/aur/`](./packaging/aur/) and auto-published on every release.
@@ -97,64 +124,47 @@ Maintained in-tree at [`packaging/aur/`](./packaging/aur/) and auto-published on
 ### Nix flake
 
 ```bash
-nix run     github:utensils/claudex -- summary    # run without installing
-nix profile install github:utensils/claudex       # install into user profile
-nix build   github:utensils/claudex               # build locally → ./result/bin/claudex
+nix run     github:utensils/scriber               # run dashboard without installing
+nix profile install github:utensils/scriber       # install into user profile
+nix build   github:utensils/scriber               # build locally → ./result/bin/scriber
 ```
 
 As a flake input:
 
 ```nix
-inputs.claudex.url = "github:utensils/claudex";
+inputs.scriber.url = "github:utensils/scriber";
 ```
 
 Source builds require Rust 1.95+. Prebuilt binaries have no runtime dependencies.
 
 ## Subcommands
 
-| Command                                                                   | What it does                                                              |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [`summary`](https://utensils.io/claudex/commands/summary)                 | Dashboard — sessions, cost, top projects/tools, model mix                 |
-| [`sessions`](https://utensils.io/claudex/commands/sessions)               | List sessions grouped by project (all providers)                          |
-| [`session <selector>`](https://utensils.io/claudex/commands/session)      | Drill into one session: cost, tools, files, PRs, turns, stop reasons      |
-| [`cost`](https://utensils.io/claudex/commands/cost)                       | Token usage and approximate cost per project or per session               |
-| [`search <query>`](https://utensils.io/claudex/commands/search)           | Full-text search across session messages (FTS5), with JSON hits           |
-| [`tools`](https://utensils.io/claudex/commands/tools)                     | Tool usage frequency                                                      |
-| [`models`](https://utensils.io/claudex/commands/models)                   | Per-model call counts, token usage, and cost                              |
-| [`turns`](https://utensils.io/claudex/commands/turns)                     | Per-turn timing (avg / p50 / p95 / max)                                   |
-| [`prs`](https://utensils.io/claudex/commands/prs)                         | Sessions linked to pull requests                                          |
-| [`files`](https://utensils.io/claudex/commands/files)                     | Most frequently modified files across sessions                            |
-| [`providers`](https://utensils.io/claudex/commands/providers)             | Provider roots, sync status, retention, and optional parse diagnostics     |
-| [`timeline`](https://utensils.io/claudex/commands/timeline)               | Daily or weekly usage trend                                                |
-| [`budget`](https://utensils.io/claudex/commands/budget)                   | Monthly budget burn and projection                                         |
-| [`activity`](https://utensils.io/claudex/commands/activity)               | Recent sessions, PRs, hot files, and slow projects                         |
-| [`export <selector>`](https://utensils.io/claudex/commands/export)        | Export a session transcript as Markdown or JSON                           |
-| [`watch`](https://utensils.io/claudex/commands/watch)                     | Tail Claude Code's debug log in real time                                 |
-| [`index`](https://utensils.io/claudex/commands/index-cmd)                 | Manage the session index (normally updated automatically)                 |
-| [`update`](https://utensils.io/claudex/commands/update)                   | Self-update claudex, or print the right upgrade recipe for Nix/cargo/brew |
-| [`completions <shell>`](https://utensils.io/claudex/commands/completions) | Generate shell completions (bash, zsh, fish, elvish, powershell)          |
-| [`skills`](https://utensils.io/claudex/commands/skills)                   | Generate or install the agent skill for Claude Code, Codex, Pi, or OpenClaw |
+| Command                                                                   | What it does                                                                              |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `scriber`                                                                 | Instant 7-day executive dashboard (totals, top canonical projects, recent sessions)       |
+| [`projects`](https://utensils.io/scriber/commands/projects)               | Canonical project rollup across worktrees, subdirectories, and providers (`--worktrees`)  |
+| [`sessions`](https://utensils.io/scriber/commands/sessions)               | Browse and filter coding sessions across all 21 providers                                 |
+| [`show <selector>`](https://utensils.io/scriber/commands/show)            | Inspect one session in full: cost, models, tools, files, PRs, turns, `--messages`         |
+| [`search <query>`](https://utensils.io/scriber/commands/search)           | Full-text search (FTS5) + cross-provider `--case-sensitive`, facets, and `--context`      |
+| [`cost`](https://utensils.io/scriber/commands/cost)                       | Unified spend analytics: `--by project\|model\|provider\|session\|day\|week`, `--budget`  |
+| [`stats`](https://utensils.io/scriber/commands/stats)                     | Summary and telemetry: `--tools`, `--canonical`, `--files`, `--prs`, `--turns`, `--timeline`, `--activity` |
+| [`export <selector>`](https://utensils.io/scriber/commands/export)        | Export live or retained transcripts as Markdown or JSON (`--json`)                                         |
+| [`sync`](https://utensils.io/scriber/commands/sync)                       | Incremental sync, read-only `--status` / `--deep`, `--merge <db>`, `--prune`, `--vacuum`, `--rebuild`      |
+| [`mcp`](https://utensils.io/scriber/commands/mcp)                         | Read-only stdio MCP server exposing scriber tools to coding agents                                         |
+| [`watch`](https://utensils.io/scriber/commands/watch)                     | Tail Claude Code's debug log in real time and evaluate monthly budget alert hooks                          |
+| [`skills`](https://utensils.io/scriber/commands/skills)                   | Generate or install the agent skill (Claude Code, Agents/Codex, Antigravity, Cursor, …)   |
+| [`completions <shell>`](https://utensils.io/scriber/commands/completions) | Generate shell completions (bash, zsh, fish, elvish, powershell)                          |
+| [`update`](https://utensils.io/scriber/commands/update)                   | Self-update scriber (`--check --json`), or print the upgrade recipe for Nix/cargo/brew    |
 
-Global flag: `--color auto|always|never` (respects `NO_COLOR`). Every report accepts the shared `--provider` / `--model` / `--since` / `--until` / `--on-disk-only` [filters](https://utensils.io/claudex/guide/providers); `--project` is a separate per-command filter.
-
-## Documentation
-
-- [Quickstart](https://utensils.io/claudex/guide/quickstart) — first five minutes.
-- [Providers & filtering](https://utensils.io/claudex/guide/providers) — the six providers, retention, and the shared filter flags.
-- [How it works](https://utensils.io/claudex/guide/architecture) — data flow, modules, key invariants.
-- [The index](https://utensils.io/claudex/guide/indexing) — sync semantics, staleness window.
-- [JSON output](https://utensils.io/claudex/guide/json-output) — stable shapes for pipelines.
-- [Recipes](https://utensils.io/claudex/guide/recipes) — copy-paste one-liners.
-- [Library API](https://utensils.io/claudex/reference/library) — embedding claudex from Rust.
-- [Reference](https://utensils.io/claudex/reference/) — file layout, index schema, pricing.
+Global flags: `--color auto|always|never` (respects `NO_COLOR`), `--config FILE`, `--session-dir PROVIDER=PATH`.
 
 ## Development
 
 ```bash
-git clone https://github.com/utensils/claudex
-cd claudex
+git clone https://github.com/utensils/scriber
+cd scriber
 nix develop        # auto via direnv + use_flake
-ci-local           # fmt-check → check → clippy → test → build
+ci-local           # fmt-check → check → clippy → test → build → release contract
 ```
 
 Additional commands: `coverage` runs `cargo llvm-cov` (pass `--html` for a browsable report). See [CLAUDE.md](CLAUDE.md) for the full development guide.

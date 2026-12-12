@@ -1,76 +1,43 @@
-# skills
+# `scriber skills`
 
-Generate or install the claudex [agent skill](/guide/skill) for Claude Code,
-OpenAI Codex, Pi, or OpenClaw — a `SKILL.md` that teaches an agent how to drive claudex on
-your behalf.
+Generate or install the `scriber` agent skill so coding-agent harnesses know every command, flag, and JSON output shape out of the box.
+
+## Usage
 
 ```bash
-claudex skills generate            # write a review copy to ./claudex-skills
-claudex skills install             # write into live config (project)
-claudex skills install --global    # write into your user-level config (~/)
+scriber skills generate [OPTIONS]
+scriber skills install [OPTIONS]
 ```
 
-The skill body is generated from the live CLI, so it never drifts from the real
-command set and flags.
+## Targets (`--target`)
 
-## Subcommands
-
-| Command                   | Effect                                                                      |
-| ------------------------- | --------------------------------------------------------------------------- |
-| `claudex skills generate` | Write skill files into a directory for review (default `./claudex-skills`). |
-| `claudex skills install`  | Write skill files into live harness configuration locations.                |
+| Target                         | Project Path                                                                     | Global Path (`--global`)                                     |
+| ------------------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `claude-code`                  | `.claude/skills/scriber/SKILL.md`                                                | `~/.claude/skills/scriber/SKILL.md`                          |
+| `agents` (alias `codex`)       | `.agents/skills/scriber/SKILL.md`                                                | `~/.agents/skills/scriber/SKILL.md`                          |
+| `antigravity` (alias `gemini`) | `.gemini/skills/scriber/SKILL.md`                                                | `~/.gemini/skills/scriber/SKILL.md`                          |
+| `opencode`                     | `.opencode/skills/scriber/SKILL.md`                                              | `~/.config/opencode/skills/scriber/SKILL.md`                 |
+| `copilot`                      | `.github/skills/scriber/SKILL.md`                                                | `~/.copilot/skills/scriber/SKILL.md`                         |
+| `cursor`                       | `.cursor/skills/scriber/SKILL.md`                                                | `~/.cursor/skills/scriber/SKILL.md`                          |
+| `omp`                          | `.omp/agent/skills/scriber/SKILL.md`                                             | `~/.omp/agent/skills/scriber/SKILL.md`                       |
+| `pi`                           | `.pi/skills/scriber/SKILL.md`                                                    | `~/.pi/agent/skills/scriber/SKILL.md`                        |
+| `openclaw`                     | `skills/scriber/SKILL.md`                                                        | `${OPENCLAW_STATE_DIR:-~/.openclaw}/skills/scriber/SKILL.md` |
+| `agents-md`                    | `AGENTS.md` (idempotent block)                                                   | `~/.codex/AGENTS.md`                                         |
+| `plugin`                       | `scriber/.claude-plugin/plugin.json` + skill                                     | —                                                            |
+| `all` (default)                | Expands to `claude-code`, `agents`, `antigravity`, `pi`, `openclaw`, `agents-md` | Same                                                         |
 
 ## Options
 
-Both subcommands accept the same flags:
-
-| Flag           | Description                                                                    |
-| -------------- | ------------------------------------------------------------------------------ |
-| `--target <t>` | Which harness(es) to write for (repeatable or comma-separated). Default `all`. |
-| `--dir <path>` | Output root (`generate`) or base directory override (`install`).               |
-| `--global`     | Install into your user-level config (`~/`) instead of the current project.     |
-| `--force`      | Overwrite existing files.                                                      |
-| `--json`       | Emit the summary as JSON (`{ "mode", "written", "hint" }`).                    |
-
-## Targets
-
-| Target        | Writes                                                                                                     |
-| ------------- | ---------------------------------------------------------------------------------------------------------- |
-| `claude-code` | `.claude/skills/claudex/SKILL.md` (with `allowed-tools` + `argument-hint`)                                 |
-| `codex`       | `.agents/skills/claudex/SKILL.md` (minimal Agent Skills subset)                                            |
-| `pi`          | `.pi/skills/claudex/SKILL.md`                                                                              |
-| `openclaw`    | `skills/claudex/SKILL.md`, or `${OPENCLAW_STATE_DIR:-~/.openclaw}/skills/claudex/SKILL.md` with `--global` |
-| `agents-md`   | An idempotent block spliced into `AGENTS.md` (project root, or `~/.codex/AGENTS.md` with `--global`)       |
-| `plugin`      | `.claude-plugin/plugin.json` + skill, as a distributable Claude Code plugin                                |
-| `all`         | Expands to `claude-code` + `codex` + `pi` + `openclaw` + `agents-md`                                       |
+- `--target <TARGET[,TARGET...]>` — repeatable or comma-separated (default: `all`)
+- `--dir <DIR>` — output root (`generate`, default `./scriber-skills`) or base directory override (`install`)
+- `--global` — install to user-level config (`~/...`) instead of the current project
+- `--force` — overwrite existing files
+- `--json` — emit summary as JSON
 
 ## Examples
 
 ```bash
-# Install the skill for Claude Code and Codex in this project
-claudex skills install --target claude-code,codex
-
-# Install globally for Pi
-claudex skills install --target pi --global
-
-# Install globally for OpenClaw
-claudex skills install --target openclaw --global
-
-# Generate a plugin bundle for distribution
-claudex skills generate --target plugin --dir ./dist
+scriber skills generate
+scriber skills install --global --target agents
+scriber skills install --global --target claude-code,antigravity,cursor --force
 ```
-
-`generate` writes a review copy and prints how to activate it; `install` writes
-straight into the live locations. Re-running `install` refuses to overwrite an
-existing file unless you pass `--force` — except the `AGENTS.md` block, which is
-spliced in place idempotently (re-running never duplicates it).
-
-::: tip Keep the committed skill in sync
-The skill checked into the claudex repo at `.claude/skills/claudex/SKILL.md` is
-itself generated. Maintainers regenerate it with
-`claudex skills generate --target claude-code --dir . --force`; a test fails if
-it drifts.
-:::
-
-See the [Claude Code Skill guide](/guide/skill) for how skills are loaded and
-used.

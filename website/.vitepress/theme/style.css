@@ -1,7 +1,7 @@
 @import 'tailwindcss';
 
 /*
- * claudex — Anthropic / Claude palette
+ * scriber — Anthropic / Claude palette
  *
  * Brand: warm coral on cream by day, warm coral on near-black by night.
  *   coral-500  #D97757   (Claude signature)
@@ -13,15 +13,15 @@
  */
 
 :root {
-  --claudex-coral: #d97757;
-  --claudex-coral-soft: #e8a388;
-  --claudex-coral-deep: #c15f3c;
-  --claudex-coral-ink: #a64824;
-  --claudex-cream: #f0eee6;
-  --claudex-cream-soft: #f7f5ee;
-  --claudex-ink: #1e1a17;
-  --claudex-char: #141110;
-  --claudex-stone: #52524c;
+  --scriber-coral: #d97757;
+  --scriber-coral-soft: #e8a388;
+  --scriber-coral-deep: #c15f3c;
+  --scriber-coral-ink: #a64824;
+  --scriber-cream: #f0eee6;
+  --scriber-cream-soft: #f7f5ee;
+  --scriber-ink: #1e1a17;
+  --scriber-char: #141110;
+  --scriber-stone: #52524c;
 
   /* VitePress brand tokens */
   --vp-c-brand-1: #c15f3c;
@@ -31,7 +31,7 @@
 
   /* Warm surfaces */
   --vp-c-bg: #fbf9f4;
-  --vp-c-bg-alt: var(--claudex-cream);
+  --vp-c-bg-alt: var(--scriber-cream);
   --vp-c-bg-soft: #f5f2e9;
   --vp-c-bg-elv: #ffffff;
 
@@ -57,15 +57,15 @@
   --vp-home-hero-image-filter: blur(52px);
 
   /* Buttons */
-  --vp-button-brand-border: var(--claudex-coral-deep);
+  --vp-button-brand-border: var(--scriber-coral-deep);
   --vp-button-brand-text: #ffffff;
-  --vp-button-brand-bg: var(--claudex-coral-deep);
-  --vp-button-brand-hover-border: var(--claudex-coral-ink);
+  --vp-button-brand-bg: var(--scriber-coral-deep);
+  --vp-button-brand-hover-border: var(--scriber-coral-ink);
   --vp-button-brand-hover-text: #ffffff;
-  --vp-button-brand-hover-bg: var(--claudex-coral-ink);
-  --vp-button-brand-active-border: var(--claudex-coral-ink);
+  --vp-button-brand-hover-bg: var(--scriber-coral-ink);
+  --vp-button-brand-active-border: var(--scriber-coral-ink);
   --vp-button-brand-active-text: #ffffff;
-  --vp-button-brand-active-bg: var(--claudex-coral-ink);
+  --vp-button-brand-active-bg: var(--scriber-coral-ink);
 
   /* Code */
   --vp-code-block-bg: #faf7ef;
@@ -78,8 +78,8 @@
   --vp-c-brand-3: #c15f3c;
   --vp-c-brand-soft: rgba(232, 163, 136, 0.14);
 
-  --vp-c-bg: var(--claudex-char);
-  --vp-c-bg-alt: var(--claudex-ink);
+  --vp-c-bg: var(--scriber-char);
+  --vp-c-bg-alt: var(--scriber-ink);
   --vp-c-bg-soft: #1f1a16;
   --vp-c-bg-elv: #231d18;
 
@@ -95,10 +95,10 @@
 
 /* Inline code — warm tint against cream background */
 :root {
-  --vp-c-text-code: var(--claudex-coral-ink);
+  --vp-c-text-code: var(--scriber-coral-ink);
 }
 .dark {
-  --vp-c-text-code: var(--claudex-coral-soft);
+  --vp-c-text-code: var(--scriber-coral-soft);
 }
 
 /* Left-bar accent on code blocks — a signature mark */
@@ -116,8 +116,8 @@
   width: 3px;
   background: linear-gradient(
     180deg,
-    var(--claudex-coral) 0%,
-    var(--claudex-coral-ink) 100%
+    var(--scriber-coral) 0%,
+    var(--scriber-coral-ink) 100%
   );
   z-index: 2;
   pointer-events: none;
@@ -132,19 +132,19 @@
 
 .vp-code-group .tabs input:checked + label {
   color: #ffffff;
-  background: var(--claudex-coral-deep);
+  background: var(--scriber-coral-deep);
 }
 
 .dark .vp-code-group .tabs input:checked + label {
   color: #1a120e;
-  background: var(--claudex-coral);
+  background: var(--scriber-coral);
 }
 
 /* Feature cards */
 .VPFeature {
   border-radius: 14px;
   border-color: color-mix(in srgb, var(--vp-c-brand-2) 18%, transparent);
-  background: color-mix(in srgb, var(--claudex-coral) 3%, var(--vp-c-bg-soft));
+  background: color-mix(in srgb, var(--scriber-coral) 3%, var(--vp-c-bg-soft));
   transition:
     transform 0.2s ease,
     box-shadow 0.2s ease,
@@ -162,7 +162,7 @@
 }
 
 .VPFeature .icon {
-  background: color-mix(in srgb, var(--claudex-coral) 14%, transparent);
+  background: color-mix(in srgb, var(--scriber-coral) 14%, transparent);
   border-radius: 10px;
 }
 
@@ -196,27 +196,27 @@
 }
 
 .vp-doc table th {
-  background: color-mix(in srgb, var(--claudex-coral) 10%, var(--vp-c-bg-soft));
+  background: color-mix(in srgb, var(--scriber-coral) 10%, var(--vp-c-bg-soft));
   font-weight: 600;
   letter-spacing: 0.02em;
 }
 
 .vp-doc table tr:nth-child(2n) {
-  background: color-mix(in srgb, var(--claudex-coral) 4%, transparent);
+  background: color-mix(in srgb, var(--scriber-coral) 4%, transparent);
 }
 
 /* Custom blocks — retint info/tip/warning to warm palette */
 .vp-doc .custom-block.tip {
-  border-color: var(--claudex-coral);
-  background: color-mix(in srgb, var(--claudex-coral) 8%, transparent);
+  border-color: var(--scriber-coral);
+  background: color-mix(in srgb, var(--scriber-coral) 8%, transparent);
 }
 
 .vp-doc .custom-block.tip .custom-block-title {
-  color: var(--claudex-coral-ink);
+  color: var(--scriber-coral-ink);
 }
 
 .dark .vp-doc .custom-block.tip .custom-block-title {
-  color: var(--claudex-coral-soft);
+  color: var(--scriber-coral-soft);
 }
 
 /* Hero polish — subtle warm glow behind the name */
@@ -225,7 +225,7 @@
 }
 
 .VPHero .tagline {
-  color: var(--claudex-stone);
+  color: var(--scriber-stone);
 }
 
 .dark .VPHero .tagline {
@@ -243,7 +243,7 @@
   padding: 1rem 1.2rem;
   border-radius: 12px;
   border: 1px solid color-mix(in srgb, var(--vp-c-brand-2) 30%, transparent);
-  background: var(--claudex-char);
+  background: var(--scriber-char);
   color: #f0eee6;
   font-family: var(--vp-font-family-mono);
   font-size: 0.9em;
@@ -255,7 +255,7 @@
 }
 
 .terminal .prompt {
-  color: var(--claudex-coral);
+  color: var(--scriber-coral);
 }
 
 .terminal .comment {

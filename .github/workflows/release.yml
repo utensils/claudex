@@ -21,7 +21,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  CRATES_IO_USER_AGENT: claudex-release-ci (https://github.com/utensils/claudex)
+  CRATES_IO_USER_AGENT: scriber-release-ci (https://github.com/utensils/scriber)
 
 jobs:
   resolve-tag:
@@ -82,19 +82,23 @@ jobs:
           # supported" and the run reports them as cancelled.
           - os: macos-15
             target: aarch64-apple-darwin
-            asset: claudex-aarch64-apple-darwin.tar.gz
+            asset: scriber-aarch64-apple-darwin.tar.gz
+            compat_asset: claudex-aarch64-apple-darwin.tar.gz
           - os: macos-15
             target: x86_64-apple-darwin
-            asset: claudex-x86_64-apple-darwin.tar.gz
+            asset: scriber-x86_64-apple-darwin.tar.gz
+            compat_asset: claudex-x86_64-apple-darwin.tar.gz
           # Pin to ubuntu-22.04 so the glibc floor of our Linux binaries stays
           # put across GitHub runner image upgrades. Prebuilt assets should
           # keep running on distros that ship older glibc.
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            asset: claudex-x86_64-unknown-linux-gnu.tar.gz
+            asset: scriber-x86_64-unknown-linux-gnu.tar.gz
+            compat_asset: claudex-x86_64-unknown-linux-gnu.tar.gz
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-            asset: claudex-aarch64-unknown-linux-gnu.tar.gz
+            asset: scriber-aarch64-unknown-linux-gnu.tar.gz
+            compat_asset: claudex-aarch64-unknown-linux-gnu.tar.gz
     steps:
       - uses: actions/checkout@v6
         with:
@@ -117,7 +121,7 @@ jobs:
           cache-on-failure: true
 
       - name: Build
-        run: cargo build --release -p claudex-cli --bin claudex --target ${{ matrix.target }} --locked
+        run: cargo build --release -p scriber-cli --bin scriber --target ${{ matrix.target }} --locked
 
       # Order matters on macOS: `strip` invalidates any codesignature, so
       # strip first and sign afterward. On Apple Silicon, an unsigned
@@ -126,22 +130,35 @@ jobs:
       - name: Strip binary
         run: |
           if [ "${{ runner.os }}" = "macOS" ]; then
-            strip target/${{ matrix.target }}/release/claudex
+            strip target/${{ matrix.target }}/release/scriber
           else
-            strip --strip-all target/${{ matrix.target }}/release/claudex
+            strip --strip-all target/${{ matrix.target }}/release/scriber
           fi
 
       - name: Ad-hoc code sign (macOS)
         if: runner.os == 'macOS'
-        run: codesign --force --sign - target/${{ matrix.target }}/release/claudex
+        run: codesign --force --sign - target/${{ matrix.target }}/release/scriber
 
       - name: Package
-        run: tar -czf ${{ matrix.asset }} -C target/${{ matrix.target }}/release claudex
+        run: |
+          tar -czf ${{ matrix.asset }} -C target/${{ matrix.target }}/release scriber
+          # Compatibility tarball for legacy `claudex update` users: contains
+          # the self-migrating `scriber` binary packaged as `claudex` so old
+          # v0.16.x installations upgrade seamlessly and auto-link `scriber`.
+          compat_dir=$(mktemp -d)
+          cp target/${{ matrix.target }}/release/scriber "$compat_dir/claudex"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            codesign --force --sign - "$compat_dir/claudex"
+          fi
+          tar -czf ${{ matrix.compat_asset }} -C "$compat_dir" claudex
+          rm -rf "$compat_dir"
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: ${{ matrix.asset }}
+          path: |
+            ${{ matrix.asset }}
+            ${{ matrix.compat_asset }}
 
   publish-release:
     name: Publish GitHub release
@@ -187,14 +204,14 @@ jobs:
             gh release create "$TAG" --draft --title "$TAG" --notes-file "$CHANGELOG_NOTES" --repo "$GITHUB_REPOSITORY"
           fi
 
-          MARKER="<!-- claudex-install-instructions -->"
+          MARKER="<!-- scriber-install-instructions -->"
           INSTALL_TEMPLATE=$(cat <<EOF
           ## Install
 
           ### One-liner (macOS + Linux)
 
           \`\`\`bash
-          curl -fsSL https://raw.githubusercontent.com/utensils/claudex/main/install.sh | sh
+          curl -fsSL https://raw.githubusercontent.com/utensils/scriber/main/install.sh | sh
           \`\`\`
 
           ### Manual download
@@ -203,27 +220,27 @@ jobs:
 
           | Platform | File |
           |----------|------|
-          | macOS Apple Silicon | \`claudex-aarch64-apple-darwin.tar.gz\` |
-          | macOS Intel | \`claudex-x86_64-apple-darwin.tar.gz\` |
-          | Linux x86_64 | \`claudex-x86_64-unknown-linux-gnu.tar.gz\` |
-          | Linux aarch64 | \`claudex-aarch64-unknown-linux-gnu.tar.gz\` |
+          | macOS Apple Silicon | \`scriber-aarch64-apple-darwin.tar.gz\` |
+          | macOS Intel | \`scriber-x86_64-apple-darwin.tar.gz\` |
+          | Linux x86_64 | \`scriber-x86_64-unknown-linux-gnu.tar.gz\` |
+          | Linux aarch64 | \`scriber-aarch64-unknown-linux-gnu.tar.gz\` |
 
           \`\`\`bash
-          tar xzf claudex-<target>.tar.gz
-          ./claudex --version
+          tar xzf scriber-<target>.tar.gz
+          ./scriber --version
           \`\`\`
 
           ### Cargo
 
           \`\`\`bash
-          cargo install claudex-cli
+          cargo install scriber-cli
           \`\`\`
 
           ### Nix flake
 
           \`\`\`bash
-          nix run github:utensils/claudex -- --help
-          nix profile install github:utensils/claudex
+          nix run github:utensils/scriber -- --help
+          nix profile install github:utensils/scriber
           \`\`\`
           EOF
           )
@@ -238,7 +255,7 @@ jobs:
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes "$NOTES"
           gh release upload "$TAG" artifacts/*.tar.gz artifacts/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
           # Lift the draft → this becomes "latest", which install.sh and
-          # `claudex update` resolve via /releases/latest.
+          # `scriber update` resolve via /releases/latest.
           gh release edit "$TAG" --draft=false --repo "$GITHUB_REPOSITORY"
 
   publish-crates:
@@ -278,15 +295,15 @@ jobs:
             echo "::error::Workspace version ${WORKSPACE_VERSION} does not match release tag ${TAG}"
             exit 1
           fi
-          for manifest in crates/claudex/Cargo.toml crates/claudex-cli/Cargo.toml; do
+          for manifest in crates/scriber/Cargo.toml crates/scriber-cli/Cargo.toml; do
             if ! grep -qx 'version.workspace = true' "$manifest"; then
               echo "::error::${manifest} must inherit the workspace release version"
               exit 1
             fi
           done
-          DEPENDENCY_VERSION=$(sed -n 's/^claudex = .*version = "\([^"]*\)".*/\1/p' crates/claudex-cli/Cargo.toml)
+          DEPENDENCY_VERSION=$(sed -n 's/^scriber = .*version = "\([^"]*\)".*/\1/p' crates/scriber-cli/Cargo.toml)
           if [ "$DEPENDENCY_VERSION" != "$VERSION" ]; then
-            echo "::error::claudex-cli dependency version ${DEPENDENCY_VERSION} does not match ${TAG}"
+            echo "::error::scriber-cli dependency version ${DEPENDENCY_VERSION} does not match ${TAG}"
             exit 1
           fi
 
@@ -342,8 +359,8 @@ jobs:
             wait_for_crate "$crate"
           }
 
-          publish_package claudex claudex
-          publish_package claudex-cli claudex-cli
+          publish_package scriber scriber
+          publish_package scriber-cli scriber-cli
 
   publish-aur:
     name: Publish AUR (${{ matrix.pkgname }})
@@ -357,9 +374,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # claudex-git tracks main HEAD and is hand-bumped only —
+        # scriber-git tracks main HEAD and is hand-bumped only —
         # update-pkgbuild.sh refuses to touch it.
-        pkgname: [claudex-bin, claudex]
+        pkgname: [scriber-bin, scriber]
     steps:
       # Bail out cleanly when AUR_SSH_PRIVATE_KEY hasn't been set.
       # The one-time bootstrap (registering the AUR account's SSH
@@ -414,7 +431,7 @@ jobs:
         with:
           pkgname: ${{ matrix.pkgname }}
           pkgbuild: packaging/aur/${{ matrix.pkgname }}/PKGBUILD
-          commit_username: "claudex Release Bot"
+          commit_username: "scriber Release Bot"
           commit_email: "dev.urandom.io@gmail.com"
           commit_message: "Update to ${{ needs.resolve-tag.outputs.tag }}"
           ssh_private_key: ${{ secrets.AUR_SSH_PRIVATE_KEY }}

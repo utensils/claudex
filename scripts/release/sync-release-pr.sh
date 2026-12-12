@@ -30,8 +30,8 @@ update_marked_versions() {
 }
 
 update_marked_versions README.md
-update_marked_versions crates/claudex/README.md
-update_marked_versions crates/claudex-cli/README.md
+update_marked_versions crates/scriber/README.md
+update_marked_versions crates/scriber-cli/README.md
 update_marked_versions website/.vitepress/config.ts
 update_marked_versions website/reference/library.md
 

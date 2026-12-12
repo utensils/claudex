@@ -1,15 +1,15 @@
-# What is claudex?
+# What is scriber?
 
-claudex is a Rust CLI that reads the local session transcripts of six coding
+scriber is a Rust CLI that reads the local session transcripts of six coding
 agents — **Claude Code** (`~/.claude/projects/`), **OpenAI Codex** (`~/.codex/`),
 **GitHub Copilot CLI** (`~/.copilot/`), **VS Code Copilot Chat** (VS Code `workspaceStorage`),
 **Pi** (`~/.pi/agent/`), and **OpenClaw** (`${OPENCLAW_STATE_DIR:-~/.openclaw}`) — ingests them into a single SQLite index at
-`~/.claudex/index.db`, and exposes reports as subcommands.
+`~/.scriber/index.db`, and exposes reports as subcommands.
 
 Each agent persists every conversation — every user message, every assistant
 reply, every tool call, every token-usage block, every file edit, every PR link.
 Those files are flat logs in several different formats, hard to query by hand.
-claudex normalizes them into one store you can actually _ask questions of_,
+scriber normalizes them into one store you can actually _ask questions of_,
 across every provider.
 
 ## The shape of the tool
@@ -23,10 +23,10 @@ across every provider.
  ~/.openclaw/agents/*/sessions (OpenClaw)           ┘
          │
          ▼
- claudex providers  →  SQLite index (~/.claudex/index.db)
+ scriber sync --status  →  SQLite index (~/.scriber/index.db)
          │
          ▼
- claudex <subcommand>  →  table + palette on TTY, --json for pipelines
+ scriber <subcommand>  →  table + palette on TTY, --json for pipelines
 ```
 
 Every read command:
@@ -58,12 +58,12 @@ You use Claude Code, OpenAI Codex, GitHub Copilot, Pi, or OpenClaw and want to:
 - Export a past session as Markdown or JSON.
 
 If you've never run any of the supported agents locally, there's nothing for
-claudex to read — the provider directories will be empty.
+scriber to read — the provider directories will be empty.
 
 ## What it isn't
 
 - **Not a launcher for Claude Code.** You still start sessions with `claude`;
-  claudex just reads what those sessions wrote.
+  scriber just reads what those sessions wrote.
 - **Not a sync service.** Everything lives locally. No network calls.
 - **Not authoritative pricing.** Costs are _approximate_ — they apply published
   Fable / Opus / Sonnet / Haiku and OpenAI Astra / Sol / Terra / Luna tiers to the

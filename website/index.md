@@ -2,12 +2,16 @@
 layout: home
 
 hero:
-  name: claudex
+  name: scriber
   text: Query your AI coding sessions
   tagline:
-    A Rust CLI that indexes the local transcripts of Claude Code, OpenAI Codex,
-    GitHub Copilot, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, and OpenClaw into one SQLite database and turns them into reports —
-    cost, tools, turns, PRs, full-text search, and more, across every provider.
+    A fast Rust CLI that indexes local transcripts from 21 coding-agent harnesses
+    — Claude Code, Codex, Antigravity, Cursor, Copilot, Goose, Zed, Pi, OMP,
+    Gemini CLI, OpenCode, Cline, Roo, Kilo, Droid, Kiro, Vibe, Crush, OpenHands,
+    and OpenClaw — into one zstd-compressed SQLite + FTS5 index with git worktree rollups.
+  image:
+    src: /logo.jpg
+    alt: scriber logo
   actions:
     - theme: brand
       text: Get Started →
@@ -17,113 +21,89 @@ hero:
       link: /commands/
     - theme: alt
       text: GitHub
-      link: https://github.com/utensils/claudex
+      link: https://github.com/utensils/scriber
 
 features:
-  - title: Six providers, one index
-    details: Claude Code (~/.claude/projects), OpenAI Codex (~/.codex), GitHub
-      Copilot CLI (~/.copilot), VS Code Copilot Chat, Pi (~/.pi/agent), OMP, Gemini CLI, OpenCode, and
-      OpenClaw (~/.openclaw) are all first-class. Every report spans them by
-      default; narrow with --provider.
+  - title: 21 providers, one index
+    details:
+      Claude Code, Codex, Antigravity, Cursor, Copilot (CLI & VS Code), Goose,
+      Zed, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo, Kilo, Droid, Kiro, Vibe,
+      Crush, OpenHands, and OpenClaw are all first-class. Narrow anytime with --provider.
+  - title: Git-first worktree rollups
+    details:
+      Linked git worktrees, subdirectories, and deleted ephemeral worktrees
+      automatically resolve to their canonical repository. Inspect rollups with
+      scriber projects --worktrees.
   - title: Additive & retentive
-    details: Archive or delete a session from disk and its indexed data stays.
-      Non-destructive schema migrations and per-provider incremental sync mean
-      historical usage never disappears.
-  - title: Reports out of the box
+    details: Archive or delete a session from disk and its indexed metadata and
+      zstd-compressed messages stay searchable and exportable forever.
+  - title: Streamlined CLI
+    details: Bare scriber opens an instant 7-day dashboard. Eight core commands
+      (projects, sessions, show, search, cost, stats, export, sync) plus four
+      system tools cover every workflow with --json support.
+  - title: Millisecond warm queries
     details:
-      summary, sessions, cost, tools, models, turns, files, prs, search, export
-      — plus a live log watcher and a skill generator. Read commands support
-      --json; Claude reports also support --no-index.
-  - title: Proper filtering everywhere
-    details:
-      --provider, --project, --model, and --since / --until (dates, RFC3339, or
-      spans like 7d / 2w) on every reporting command. --json always carries a
-      provider key for unambiguous scripting.
+      Zstd-compressed messages, contentless FTS5, bounded parallel wave sync,
+      and read-only fast-path opens deliver 13×–360× faster warm queries and ~40% smaller indexes.
   - title: Honest pricing math
     details:
-      Fable / Opus / Sonnet / Haiku and OpenAI Astra / Sol / Terra / Luna / gpt-5 / gpt-4 tiers, applied per model.
-      Pi and OpenClaw report their own per-message cost when available (local
-      models = $0). Sub-cent values fall back to four decimals.
-  - title: FTS5 full-text search
+      Claude Fable/Opus/Sonnet/Haiku, OpenAI GPT-6/5/4/o-series, Gemini 4/3/2,
+      Grok, DeepSeek, and Mistral tiers plus effort/tier suffix matching. Provider-reported
+      costs are trusted verbatim; local and :free models price at $0.
+  - title: Full-text & case-sensitive search
     details:
-      The index ships with a messages_fts virtual table. Search across every
-      user and assistant message in every session and provider, with SQLite's
-      FTS5 ranking.
-  - title: Worktree & subagent aware
-    details: Worktree sessions aggregate to the parent project; Claude subagent
-      transcripts roll up to their parent session. Group-by-project queries do
-      the right thing automatically.
+      Contentless FTS5 search across every user and assistant message in all 21
+      providers, with --case-sensitive, --context, --role, --tool, --file, and --pr facets.
   - title: Single binary, no daemon
     details:
-      Built with rusqlite (bundled), clap, and owo-colors. Runs on Linux and
-      macOS. Nix flake included. cargo install or build straight from source.
+      Lean 5.3 MB native binary with bundled SQLite and zstd. Runs on Linux and
+      macOS via install.sh, Cargo, AUR, or Nix flake.
 ---
 
 ## At a glance
 
 <div class="terminal">
-<span class="prompt">$</span> claudex summary<br>
+<span class="prompt">$</span> scriber<br>
 <br>
-<span class="comment"># How much have I spent on Codex this month?</span><br>
-<span class="prompt">$</span> claudex cost --provider codex --since 30d<br>
+<span class="comment"># Canonical projects with worktrees rolled up</span><br>
+<span class="prompt">$</span> scriber projects --worktrees --since 30d<br>
 <br>
-<span class="comment"># Top 5 projects by cost across all providers</span><br>
-<span class="prompt">$</span> claudex cost --limit 5<br>
+<span class="comment"># Spend by model or provider over the last 30 days</span><br>
+<span class="prompt">$</span> scriber cost --by model --since 30d<br>
+<span class="prompt">$</span> scriber cost --by provider --since 30d<br>
 <br>
-<span class="comment"># Which files get touched most across all my projects?</span><br>
-<span class="prompt">$</span> claudex files --limit 10<br>
+<span class="comment"># Monthly budget pacing</span><br>
+<span class="prompt">$</span> scriber cost --budget 250<br>
 <br>
-<span class="comment"># Find every session where I discussed "migrations"</span><br>
-<span class="prompt">$</span> claudex search migrations<br>
+<span class="comment"># Full-text search across all 21 harnesses</span><br>
+<span class="prompt">$</span> scriber search "migration" --context 1<br>
 <br>
-<span class="comment"># Export one session as Markdown</span><br>
-<span class="prompt">$</span> claudex export &lt;session-prefix&gt; --output session.md<br>
+<span class="comment"># Inspect or export any live or retained session</span><br>
+<span class="prompt">$</span> scriber show &lt;session-prefix&gt; --messages<br>
+<span class="prompt">$</span> scriber export &lt;session-prefix&gt; --json &gt; session.json<br>
 </div>
 
 ## Install
 
 ```bash
+# Prebuilt binary (macOS + Linux)
+curl -fsSL https://raw.githubusercontent.com/utensils/scriber/main/install.sh | sh
+
 # With Cargo
-cargo install claudex-cli
+cargo install scriber-cli
 
 # Or with Nix flakes
-nix run github:utensils/claudex -- summary
-
-# Or from a local checkout
-git clone https://github.com/utensils/claudex
-cd claudex && nix develop && cargo build --release -p claudex-cli --bin claudex
+nix run github:utensils/scriber
 ```
 
-See the full [installation guide](/guide/installation) for Nix, devshell, and
+See the full [installation guide](/guide/installation) for AUR, Nix, devshell, and
 shell-completion setup.
-
-## Why claudex?
-
-Claude Code, OpenAI Codex, GitHub Copilot, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, and OpenClaw each persist every conversation as local
-transcripts — every user turn, every assistant message, every tool call, every
-token-usage block, every file modification — but those files are flat logs in
-several different formats, not a queryable store.
-
-claudex reads them once, normalizes them into one SQLite index, and gives
-you a CLI that answers questions like:
-
-- _How much have I spent on Codex versus Claude this month?_
-- _Which project burned the most Opus tokens last week?_
-- _What's my p95 turn duration in this repo?_
-- _Show me every session that linked a PR._
-- _Full-text search: where did I first discuss the schema migration?_
-- _How many times have I edited `src/index.rs` across sessions?_
-
-The index is **additive** — sessions you archive or delete from disk stay in
-your history. No cloud. No daemon. No background service. Just a small Rust
-binary and a SQLite file under `~/.claudex/`.
 
 ## Next steps
 
-- **New here?** Start with [What is claudex?](/guide/) and
+- **New here?** Start with [What is scriber?](/guide/) and
   [Quickstart](/guide/quickstart).
-- **Hunting for a specific command?** Jump to
-  [Commands overview](/commands/).
-- **Piping to jq or building dashboards?** See
+- **Explore commands:** Jump to [Commands overview](/commands/).
+- **Piping to jq or embedding in Rust?** See
   [JSON output](/guide/json-output) and the
-  [index schema](/reference/schema).
+  [Library API](/reference/library).

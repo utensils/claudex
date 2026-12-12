@@ -16,7 +16,7 @@ Two conventions in use throughout:
 ### Grand total (formatted)
 
 ```bash
-claudex summary --json \
+scriber stats --json \
   | jq '.total_cost_usd' \
   | awk '{printf "$%\047.2f\n", $1}'
 ```
@@ -25,12 +25,12 @@ claudex summary --json \
 $33,187.40
 ```
 
-(Raw number for piping: `claudex summary --json | jq '.total_cost_usd'`.)
+(Raw number for piping: `scriber stats --json | jq '.total_cost_usd'`.)
 
 ### Cost this week
 
 ```bash
-claudex summary --json \
+scriber stats --json \
   | jq '.cost_this_week_usd' \
   | awk '{printf "$%\047.2f\n", $1}'
 ```
@@ -42,7 +42,7 @@ $7,847.78
 ### Top 10 projects by cost
 
 ```bash
-claudex cost --limit 10
+scriber cost --limit 10
 ```
 
 The text table already formats dollars and token counts — no jq needed.
@@ -50,7 +50,7 @@ The text table already formats dollars and token counts — no jq needed.
 ### Which Opus variant cost the most?
 
 ```bash
-claudex models --json \
+scriber cost --by model --json \
   | jq '[.[] | select(.model_family == "Opus")]
         | sort_by(-.cost_usd)[0]
         | {model, sessions: .session_count, cost_usd: (.cost_usd * 100 | round / 100)}'
@@ -69,19 +69,19 @@ claudex models --json \
 ### Most recent five
 
 ```bash
-claudex sessions --limit 5
+scriber sessions --limit 5
 ```
 
 ### All sessions in one project (JSON)
 
 ```bash
-claudex sessions --project claudex --json --limit 100
+scriber sessions --project scriber --json --limit 100
 ```
 
 ### Sessions that touched a specific file
 
 ```bash
-claudex sessions --file src/index.rs --limit 10
+scriber sessions --file src/index.rs --limit 10
 ```
 
 ## Search
@@ -89,13 +89,13 @@ claudex sessions --file src/index.rs --limit 10
 ### Where did I first discuss a topic
 
 ```bash
-claudex search "foreign key" --limit 1
+scriber search "foreign key" --limit 1
 ```
 
 ### Case-sensitive search in one project
 
 ```bash
-claudex search CamelCaseThing --project my-app --case-sensitive
+scriber search CamelCaseThing --project my-app --case-sensitive
 ```
 
 ## Turns
@@ -106,7 +106,7 @@ convert to seconds so the output is legible at a glance.
 ### One-line timing profile for a project
 
 ```bash
-claudex turns --project claudex --json \
+scriber stats --turns --project scriber --json \
   | jq -r '.[0] | "p50: \(.p50_duration_ms/1000 | round)s   p95: \(.p95_duration_ms/1000 | round)s   max: \(.max_duration_ms/1000 | round)s   (n=\(.turn_count))"'
 ```
 
@@ -117,7 +117,7 @@ p50: 66s   p95: 572s   max: 657s   (n=26)
 ### Projects with the slowest average turn
 
 ```bash
-claudex turns --json \
+scriber stats --turns --json \
   | jq -r 'sort_by(-.avg_duration_ms)[:5][]
            | "\(.avg_duration_ms/1000 | round | tostring + "s") \t \(.project)"'
 ```
@@ -135,22 +135,22 @@ claudex turns --json \
 ### Top 10 most-edited files
 
 ```bash
-claudex files --limit 10
+scriber stats --files --limit 10
 ```
 
 ### Files with 20+ edit events
 
 ```bash
-claudex files --json | jq -r '.[] | select(.modification_count >= 20) | .file_path'
+scriber stats --files --json | jq -r '.[] | select(.modification_count >= 20) | .file_path'
 ```
 
 ### Files touched by the most distinct sessions
 
-`claudex files --json` includes `distinct_session_count`, so you no longer
+`scriber stats --files --json` includes `distinct_session_count`, so you no longer
 need raw SQL for this:
 
 ```bash
-claudex files --json \
+scriber stats --files --json \
   | jq -r '.[] | select(.distinct_session_count >= 5) | [.file_path, .distinct_session_count] | @tsv'
 ```
 
@@ -159,13 +159,13 @@ claudex files --json \
 ### Inspect one session
 
 ```bash
-claudex session <session-id-prefix>
+scriber show <session-id-prefix>
 ```
 
 ### Pull just the files, tools, and stop reasons
 
 ```bash
-claudex session <session-id-prefix> --json \
+scriber show <session-id-prefix> --json \
   | jq '{files: .files_modified, tools: .tools, stop_reasons: .stop_reasons}'
 ```
 
@@ -175,17 +175,17 @@ claudex session <session-id-prefix> --json \
 
 ```bash
 mkdir -p exports
-claudex sessions --project claudex --json --limit 1000 \
+scriber sessions --project scriber --json --limit 1000 \
   | jq -r '.[].session_id' \
   | while read sid; do
-      claudex export "$sid" --output "exports/$sid.md"
+      scriber export "$sid" --output "exports/$sid.md"
     done
 ```
 
 ### Export a session as JSON and count messages per role
 
 ```bash
-claudex export <session-id-prefix> --format json \
+scriber export <session-id-prefix> --format json \
   | jq '[.messages[].message.role] | group_by(.) | map({role: .[0], count: length})'
 ```
 
@@ -198,28 +198,28 @@ claudex export <session-id-prefix> --format json \
 
 ## PRs
 
-`claudex prs` already deduplicates by `pr_url` — you get one row per unique
+`scriber stats --prs` already deduplicates by `pr_url` — you get one row per unique
 PR, with the most recent mention's timestamp.
 
 ### PRs this month
 
 ```bash
-claudex prs --json \
+scriber stats --prs --json \
   | jq -r --arg m "$(date +%Y-%m)" \
        '.[] | select(.timestamp | startswith($m))
               | "#\(.pr_number)  \(.pr_repository)  \(.pr_url)"'
 ```
 
 ```
-#14  utensils/claudex  https://github.com/utensils/claudex/pull/14
-#13  utensils/claudex  https://github.com/utensils/claudex/pull/13
-#12  utensils/claudex  https://github.com/utensils/claudex/pull/12
+#14  utensils/scriber  https://github.com/utensils/scriber/pull/14
+#13  utensils/scriber  https://github.com/utensils/scriber/pull/13
+#12  utensils/scriber  https://github.com/utensils/scriber/pull/12
 ```
 
 ### PR count per project
 
 ```bash
-claudex prs --json \
+scriber stats --prs --json \
   | jq 'group_by(.project)
         | map({project: .[0].project, prs: length})
         | sort_by(-.prs)'
@@ -230,9 +230,9 @@ claudex prs --json \
 ### Markdown block for standup notes
 
 ```bash
-COST=$(claudex summary --json | jq '.cost_this_week_usd' \
+COST=$(scriber stats --json | jq '.cost_this_week_usd' \
          | awk '{printf "%\047.2f", $1}')
-claudex summary --json | jq -r --arg cost "$COST" '
+scriber stats --json | jq -r --arg cost "$COST" '
   "## Claude Code this week\n\n" +
   "- Sessions: \(.sessions_this_week)\n" +
   "- Cost:     $\($cost)\n" +
