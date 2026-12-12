@@ -15,7 +15,7 @@ scriber search "migration" --context 1
 To install a specific release:
 
 ```bash
-cargo install scriber-cli --version 0.17.1 # x-release-plz-version
+cargo install scriber-cli --version 0.18.0 # x-release-plz-version
 ```
 
 The CLI indexes transcripts across 21 coding-agent harnesses into a zstd-compressed SQLite + FTS5 database at `~/.scriber/index.db` and exposes fast human tables or `--json` output. For embedding scriber in another Rust application, depend on the `scriber` library crate instead.
