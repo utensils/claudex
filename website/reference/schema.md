@@ -1,9 +1,9 @@
 # Index schema
 
-The SQLite index at `~/.claudex/index.db`. **Schema version: 8.**
+The SQLite index at `~/.scriber/index.db`. **Schema version: 8.**
 
 ::: warning Not a stable surface
-Table and column names may change between releases. Use `claudex <cmd> --json`
+Table and column names may change between releases. Use `scriber <cmd> --json`
 for automation. This page is for curiosity and debugging.
 :::
 
@@ -183,7 +183,7 @@ runs a migration ladder of guarded `ALTER TABLE ADD COLUMN` steps — it never
 drops tables, because the index retains sessions that have left disk and those
 rows can't be rebuilt. Add a column to the `CREATE TABLE IF NOT EXISTS` block
 **and** an additive migration step, then bump the version. The only destructive
-path is `claudex index --force`.
+path is `scriber index --force`.
 
 Cost values are versioned separately by `pricing_revision`: when the rate card
 (`ModelPricing::for_model`) changes, that constant is bumped and the next open

@@ -1,13 +1,13 @@
 # skills
 
-Generate or install the claudex [agent skill](/guide/skill) for Claude Code,
-OpenAI Codex, Pi, or OpenClaw — a `SKILL.md` that teaches an agent how to drive claudex on
+Generate or install the scriber [agent skill](/guide/skill) for Claude Code,
+OpenAI Codex, Pi, or OpenClaw — a `SKILL.md` that teaches an agent how to drive scriber on
 your behalf.
 
 ```bash
-claudex skills generate            # write a review copy to ./claudex-skills
-claudex skills install             # write into live config (project)
-claudex skills install --global    # write into your user-level config (~/)
+scriber skills generate            # write a review copy to ./scriber-skills
+scriber skills install             # write into live config (project)
+scriber skills install --global    # write into your user-level config (~/)
 ```
 
 The skill body is generated from the live CLI, so it never drifts from the real
@@ -17,8 +17,8 @@ command set and flags.
 
 | Command                   | Effect                                                                      |
 | ------------------------- | --------------------------------------------------------------------------- |
-| `claudex skills generate` | Write skill files into a directory for review (default `./claudex-skills`). |
-| `claudex skills install`  | Write skill files into live harness configuration locations.                |
+| `scriber skills generate` | Write skill files into a directory for review (default `./scriber-skills`). |
+| `scriber skills install`  | Write skill files into live harness configuration locations.                |
 
 ## Options
 
@@ -36,10 +36,10 @@ Both subcommands accept the same flags:
 
 | Target        | Writes                                                                                                     |
 | ------------- | ---------------------------------------------------------------------------------------------------------- |
-| `claude-code` | `.claude/skills/claudex/SKILL.md` (with `allowed-tools` + `argument-hint`)                                 |
-| `codex`       | `.agents/skills/claudex/SKILL.md` (minimal Agent Skills subset)                                            |
-| `pi`          | `.pi/skills/claudex/SKILL.md`                                                                              |
-| `openclaw`    | `skills/claudex/SKILL.md`, or `${OPENCLAW_STATE_DIR:-~/.openclaw}/skills/claudex/SKILL.md` with `--global` |
+| `claude-code` | `.claude/skills/scriber/SKILL.md` (with `allowed-tools` + `argument-hint`)                                 |
+| `codex`       | `.agents/skills/scriber/SKILL.md` (minimal Agent Skills subset)                                            |
+| `pi`          | `.pi/skills/scriber/SKILL.md`                                                                              |
+| `openclaw`    | `skills/scriber/SKILL.md`, or `${OPENCLAW_STATE_DIR:-~/.openclaw}/skills/scriber/SKILL.md` with `--global` |
 | `agents-md`   | An idempotent block spliced into `AGENTS.md` (project root, or `~/.codex/AGENTS.md` with `--global`)       |
 | `plugin`      | `.claude-plugin/plugin.json` + skill, as a distributable Claude Code plugin                                |
 | `all`         | Expands to `claude-code` + `codex` + `pi` + `openclaw` + `agents-md`                                       |
@@ -48,16 +48,16 @@ Both subcommands accept the same flags:
 
 ```bash
 # Install the skill for Claude Code and Codex in this project
-claudex skills install --target claude-code,codex
+scriber skills install --target claude-code,codex
 
 # Install globally for Pi
-claudex skills install --target pi --global
+scriber skills install --target pi --global
 
 # Install globally for OpenClaw
-claudex skills install --target openclaw --global
+scriber skills install --target openclaw --global
 
 # Generate a plugin bundle for distribution
-claudex skills generate --target plugin --dir ./dist
+scriber skills generate --target plugin --dir ./dist
 ```
 
 `generate` writes a review copy and prints how to activate it; `install` writes
@@ -66,9 +66,9 @@ existing file unless you pass `--force` — except the `AGENTS.md` block, which 
 spliced in place idempotently (re-running never duplicates it).
 
 ::: tip Keep the committed skill in sync
-The skill checked into the claudex repo at `.claude/skills/claudex/SKILL.md` is
+The skill checked into the scriber repo at `.claude/skills/scriber/SKILL.md` is
 itself generated. Maintainers regenerate it with
-`claudex skills generate --target claude-code --dir . --force`; a test fails if
+`scriber skills generate --target claude-code --dir . --force`; a test fails if
 it drifts.
 :::
 

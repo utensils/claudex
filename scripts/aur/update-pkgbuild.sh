@@ -6,7 +6,7 @@
 # Usage:
 #   scripts/aur/update-pkgbuild.sh <pkgname> <version>
 #
-#   <pkgname>  one of: claudex-bin, claudex
+#   <pkgname>  one of: scriber-bin, scriber
 #   <version>  the release version without the leading `v` (e.g. 0.5.0)
 #
 # Side effects:
@@ -78,12 +78,12 @@ rewrite() {
 }
 
 case "${pkgname}" in
-  claudex-bin)
-    base="https://github.com/utensils/claudex/releases/download/v${version}"
+  scriber-bin)
+    base="https://github.com/utensils/scriber/releases/download/v${version}"
     echo "==> fetching sha256 for x86_64 tarball"
-    sha_x86_64="$(fetch_sha "${base}/claudex-x86_64-unknown-linux-gnu.tar.gz")"
+    sha_x86_64="$(fetch_sha "${base}/scriber-x86_64-unknown-linux-gnu.tar.gz")"
     echo "==> fetching sha256 for aarch64 tarball"
-    sha_aarch64="$(fetch_sha "${base}/claudex-aarch64-unknown-linux-gnu.tar.gz")"
+    sha_aarch64="$(fetch_sha "${base}/scriber-aarch64-unknown-linux-gnu.tar.gz")"
 
     rewrite "${pkgbuild}" "s/^pkgver=.*/pkgver=${version}/"
     rewrite "${pkgbuild}" "s/^pkgrel=.*/pkgrel=1/"
@@ -91,8 +91,8 @@ case "${pkgname}" in
     rewrite "${pkgbuild}" "s|^sha256sums_aarch64=.*|sha256sums_aarch64=('${sha_aarch64}')|"
     ;;
 
-  claudex)
-    src="https://github.com/utensils/claudex/archive/refs/tags/v${version}.tar.gz"
+  scriber)
+    src="https://github.com/utensils/scriber/archive/refs/tags/v${version}.tar.gz"
     echo "==> fetching sha256 for source tarball"
     sha="$(fetch_sha "${src}")"
 
@@ -101,11 +101,11 @@ case "${pkgname}" in
     rewrite "${pkgbuild}" "s|^sha256sums=.*|sha256sums=('${sha}')|"
     ;;
 
-  claudex-git)
+  scriber-git)
     # -git packages derive pkgver from `git describe` at build
     # time; the PKGBUILD here only changes when the build recipe
     # changes, so this script intentionally refuses to touch it.
-    echo "error: claudex-git is not auto-bumped; edit its PKGBUILD by hand" >&2
+    echo "error: scriber-git is not auto-bumped; edit its PKGBUILD by hand" >&2
     exit 2
     ;;
 

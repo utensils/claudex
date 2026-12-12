@@ -1,13 +1,13 @@
 # `index`
 
-Manage the SQLite index at `~/.claudex/index.db`. Normally you don't run this
+Manage the SQLite index at `~/.scriber/index.db`. Normally you don't run this
 — read commands keep the index fresh automatically — but it's here when you
 want to.
 
 ## Usage
 
 ```bash
-claudex index [--force] [--status] [--prune-retained-days N] [--vacuum]
+scriber index [--force] [--status] [--prune-retained-days N] [--vacuum]
 ```
 
 ## Flags
@@ -23,22 +23,22 @@ claudex index [--force] [--status] [--prune-retained-days N] [--vacuum]
 
 ```bash
 # Force a sync right now
-claudex index
+scriber index
 
-# Full rebuild (same as deleting ~/.claudex/index.db and running any command)
-claudex index --force
+# Full rebuild (same as deleting ~/.scriber/index.db and running any command)
+scriber index --force
 
 # Inspect retention counts
-claudex index --status
+scriber index --status
 
 # Prune retained sessions older than six months and compact the DB
-claudex index --prune-retained-days 180 --vacuum
+scriber index --prune-retained-days 180 --vacuum
 ```
 
 ## When to use it
 
 - **Before a report when you expect fresh data.** Read commands sync on a
-  5-minute staleness window; `claudex index` forces a sync outside that
+  5-minute staleness window; `scriber index` forces a sync outside that
   window.
 - **After moving `~/.claude/projects/` around.** Stale `file_path`s will get
   pruned on the next sync, but `--force` is faster.
@@ -66,8 +66,8 @@ prints a one-line summary (sessions indexed, rows updated). There's no
 
 ## Notes
 
-- **Concurrency.** Claudex assumes it's the only writer to `~/.claudex/index.db`.
-  Running two `claudex index` commands simultaneously is not supported — one
+- **Concurrency.** Scriber assumes it's the only writer to `~/.scriber/index.db`.
+  Running two `scriber index` commands simultaneously is not supported — one
   will block on the SQLite lock.
-- **Location.** Override with `CLAUDEX_DIR=/path/to/dir`.
+- **Location.** Override with `SCRIBER_DIR=/path/to/dir`.
 - **Bundled SQLite.** No system SQLite is required; rusqlite ships its own.

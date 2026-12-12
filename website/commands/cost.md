@@ -5,7 +5,7 @@ Token usage and approximate cost, aggregated per project or per session.
 ## Usage
 
 ```bash
-claudex cost [-p/--project <substr>] [--per-session]
+scriber cost [-p/--project <substr>] [--per-session]
              [-l/--limit <n>] [--json] [--no-index]
 ```
 
@@ -29,13 +29,13 @@ report shares: `--provider`, `--model`, `--since`, `--until`, and
 
 ```bash
 # Top 10 projects by cost
-claudex cost --limit 10
+scriber cost --limit 10
 
 # Per-session breakdown for one project
-claudex cost --project claudex --per-session --limit 20
+scriber cost --project scriber --per-session --limit 20
 
 # Total cost across everything, as a single number
-claudex cost --json --limit 1000 | jq '[.[].cost_usd] | add'
+scriber cost --json --limit 1000 | jq '[.[].cost_usd] | add'
 ```
 
 ## The `TOTAL` row
@@ -82,7 +82,7 @@ object.
 ```json
 [
   {
-    "project": "/Users/you/projects/claudex",
+    "project": "/Users/you/projects/scriber",
     "sessions": 123,
     "input_tokens": 326297,
     "output_tokens": 6679149,
@@ -104,7 +104,7 @@ contributed to the project's cost. Sorted by `cost_usd` descending.
 ```json
 [
   {
-    "project": "/Users/you/projects/claudex",
+    "project": "/Users/you/projects/scriber",
     "session_id": "f69d4985-f914-4968-81c0-009ea004fbc5",
     "date": "2026-04-01T16:36:41.451+00:00",
     "model": null,

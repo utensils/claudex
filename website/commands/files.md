@@ -5,7 +5,7 @@ Most frequently modified files across your sessions.
 ## Usage
 
 ```bash
-claudex files [-p/--project <substr>] [--path <substr>]
+scriber files [-p/--project <substr>] [--path <substr>]
               [-l/--limit <n>] [--json]
 ```
 
@@ -28,16 +28,16 @@ report shares: `--provider`, `--model`, `--since`, `--until`, and
 
 ```bash
 # Top 10 most-edited files overall
-claudex files --limit 10
+scriber files --limit 10
 
 # In one project
-claudex files --project claudex --limit 20
+scriber files --project scriber --limit 20
 
 # One path
-claudex files --path src/index.rs
+scriber files --path src/index.rs
 
 # Files with 20 or more edit events
-claudex files --json | jq '.[] | select(.modification_count >= 20) | .file_path'
+scriber files --json | jq '.[] | select(.modification_count >= 20) | .file_path'
 ```
 
 ## Columns
@@ -59,7 +59,7 @@ claudex files --json | jq '.[] | select(.modification_count >= 20) | .file_path'
     "modification_count": 60,
     "distinct_session_count": 33,
     "last_touched_at": "2026-04-18T14:22:13+00:00",
-    "top_project": "/Users/you/projects/claudex"
+    "top_project": "/Users/you/projects/scriber"
   }
 ]
 ```

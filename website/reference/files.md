@@ -1,6 +1,6 @@
 # File layout
 
-Where claudex reads from and writes to.
+Where scriber reads from and writes to.
 
 ## Reads
 
@@ -22,8 +22,8 @@ the `(worktree)` suffix for worktree-based sessions.
 ### Worktrees
 
 Sessions inside `~/.claude/worktrees/<branch>/…` are rolled up to the parent
-project via `canonical_project_path`, so a worktree checkout of `claudex` ends
-up grouped with the main `claudex` project for every report.
+project via `canonical_project_path`, so a worktree checkout of `scriber` ends
+up grouped with the main `scriber` project for every report.
 
 ### `~/.codex/sessions/**/rollout-*.jsonl` and `~/.codex/archived_sessions/**`
 
@@ -33,7 +33,7 @@ index like any other: project from the transcript's `cwd`, model from
 calls, reasoning, and message text for full-text search. Files under
 `archived_sessions/` are indexed and flagged archived.
 
-### `${CLAUDEX_COPILOT_DIR:-~/.copilot}/session-state/<uuid>/events.jsonl`
+### `${SCRIBER_COPILOT_DIR:-~/.copilot}/session-state/<uuid>/events.jsonl`
 
 GitHub Copilot CLI event logs, one directory per session. The Copilot provider
 reads the typed event stream: project from `session.start`'s `cwd`, messages
@@ -45,8 +45,8 @@ fallback; `session.db`, `checkpoints/`, `files/`, and `research/` are ignored.
 ### VS Code `User/workspaceStorage/<hash>/chatSessions/*.{json,jsonl}`
 
 VS Code Copilot Chat sessions (stable and Insiders; override the `User`
-directory with `CLAUDEX_VSCODE_USER_DIR`). Older sessions are one JSON
-document; current VS Code writes a delta log that claudex replays before
+directory with `SCRIBER_VSCODE_USER_DIR`). Older sessions are one JSON
+document; current VS Code writes a delta log that scriber replays before
 extraction. The workspace folder comes from the sibling `workspace.json`;
 chats from empty windows live in `globalStorage/emptyWindowChatSessions/`.
 VS Code stores no token counts locally, so these sessions index at `$0`.
@@ -59,7 +59,7 @@ models report `$0`).
 
 ### `${OPENCLAW_STATE_DIR:-~/.openclaw}/agents/<agent-id>/sessions/`
 
-OpenClaw session stores. claudex reads `sessions.json` for metadata enrichment,
+OpenClaw session stores. scriber reads `sessions.json` for metadata enrichment,
 classic `<session-id>.jsonl` transcripts for canonical message/usage data, and
 `<session-id>.trajectory.jsonl` or pointer-resolved trajectory files for runtime
 status and trajectory-only sessions. Trajectory-only rows are keyed by logical
@@ -78,22 +78,22 @@ Cline task trees. Roo Code reads editor Roo task trees, including per-task
 `history_item.json`. Both include API conversation text, UI-recorded usage/costs,
 model metadata, and tools. Stable VS Code, Insiders, and VSCodium roots are discovered.
 
-All providers can add transcript directories through `~/.claudex/config.json`,
-`CLAUDEX_CONFIG`, global `--config`, and repeatable `--session-dir PROVIDER=PATH`.
+All providers can add transcript directories through `~/.scriber/config.json`,
+`SCRIBER_CONFIG`, global `--config`, and repeatable `--session-dir PROVIDER=PATH`.
 See [provider configuration](/guide/providers#additional-session-directories).
 
 ## Writes
 
-Claudex writes exclusively under `~/.claudex/` (or `$CLAUDEX_DIR`):
+Scriber writes exclusively under `~/.scriber/` (or `$SCRIBER_DIR`):
 
-### `~/.claudex/index.db`
+### `~/.scriber/index.db`
 
 The SQLite index. See [Index schema](/reference/schema). Don't edit manually.
 
-### `~/.claudex/debug/latest.log` (optional)
+### `~/.scriber/debug/latest.log` (optional)
 
-Only present if you use `claudex watch` together with
-`claude --debug-file ~/.claudex/debug/latest.log`. Created lazily on first
+Only present if you use `scriber watch` together with
+`claude --debug-file ~/.scriber/debug/latest.log`. Created lazily on first
 use. Truncated on each new `claude` invocation.
 
 Watch can read from any path you pass to `--follow`; the default path exists
@@ -101,18 +101,18 @@ so a two-terminal workflow works without configuration.
 
 ## Environment
 
-- `CLAUDEX_DIR` — override the location of `~/.claudex/`.
+- `SCRIBER_DIR` — override the location of `~/.scriber/`.
 - `NO_COLOR` — disable color output (honored when `--color` is `auto`).
 - `COLUMNS` — override terminal width for table rendering.
 
-## Nothing in the provider directories belongs to claudex
+## Nothing in the provider directories belongs to scriber
 
-Claudex is strictly a reader of `~/.claude/projects/`, `~/.codex/`,
+Scriber is strictly a reader of `~/.claude/projects/`, `~/.codex/`,
 `~/.copilot/`, VS Code `workspaceStorage`, `~/.pi/agent/`, and OpenClaw state.
 It never writes there, never modifies transcripts, never interferes with any
 agent's state.
-(`claudex skills install` does
+(`scriber skills install` does
 write `SKILL.md` files into harness config dirs, but only when you ask it to.)
 
-Uninstalling is `rm -rf ~/.claudex` plus `cargo uninstall claudex` (or deleting
+Uninstalling is `rm -rf ~/.scriber` plus `cargo uninstall scriber-cli` (or deleting
 the binary if installed another way).

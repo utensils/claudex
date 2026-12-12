@@ -1,6 +1,6 @@
 # Shell completions
 
-`claudex completions <shell>` generates a completion script. Source it from
+`scriber completions <shell>` generates a completion script. Source it from
 your shell init file or persist to disk, depending on your shell.
 
 Supported shells: **bash**, **zsh**, **fish**, **elvish**, **powershell**.
@@ -9,13 +9,13 @@ Supported shells: **bash**, **zsh**, **fish**, **elvish**, **powershell**.
 
 ```bash
 # Add to ~/.zshrc
-source <(claudex completions zsh)
+source <(scriber completions zsh)
 ```
 
 The zsh script is a custom completer, not clap's default. It:
 
-- Shows **subcommands** for `claudex <TAB>` and **flags** for
-  `claudex --<TAB>` — no mixing.
+- Shows **subcommands** for `scriber <TAB>` and **flags** for
+  `scriber --<TAB>` — no mixing.
 - Falls back to zsh's native `_files` for file-path flags (`--output`, `-o`,
   `--follow`) so tilde expansion and directory traversal work naturally.
 
@@ -23,30 +23,30 @@ The zsh script is a custom completer, not clap's default. It:
 
 ```bash
 # Add to ~/.bashrc
-source <(claudex completions bash)
+source <(scriber completions bash)
 ```
 
 ## fish
 
 ```bash
 # Quick test in the current shell
-claudex completions fish | source
+scriber completions fish | source
 
 # Persist across sessions
-claudex completions fish > ~/.config/fish/completions/claudex.fish
+scriber completions fish > ~/.config/fish/completions/scriber.fish
 ```
 
 ## elvish
 
 ```sh
-eval (claudex completions elvish | slurp)
+eval (scriber completions elvish | slurp)
 ```
 
 ## PowerShell
 
 ```powershell
 # Add to $PROFILE
-claudex completions powershell | Out-String | Invoke-Expression
+scriber completions powershell | Out-String | Invoke-Expression
 ```
 
 ## What it completes
@@ -59,7 +59,7 @@ claudex completions powershell | Out-String | Invoke-Expression
 
 ## Regenerating
 
-The script is generated on the fly every time you call `claudex completions`,
+The script is generated on the fly every time you call `scriber completions`,
 so it always reflects the binary you're running. Re-source after upgrading if
 you added new flags.
 
@@ -69,8 +69,8 @@ you added new flags.
 Compinit caches old completion metadata. Try `rm -f ~/.zcompdump*` and restart
 the shell.
 
-**bash shows nothing after `claudex `.**
-Check that `bash-completion` is installed and sourced — claudex relies on it
+**bash shows nothing after `scriber `.**
+Check that `bash-completion` is installed and sourced — scriber relies on it
 as a carrier.
 
 **fish completes flags but not values.**

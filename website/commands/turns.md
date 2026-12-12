@@ -6,7 +6,7 @@ duration per project.
 ## Usage
 
 ```bash
-claudex turns [-p/--project <substr>] [-l/--limit <n>] [--json]
+scriber turns [-p/--project <substr>] [-l/--limit <n>] [--json]
 ```
 
 ## Flags
@@ -27,13 +27,13 @@ report shares: `--provider`, `--model`, `--since`, `--until`, and
 
 ```bash
 # Global p95 leaderboard
-claudex turns --limit 10
+scriber turns --limit 10
 
 # One project's timing profile
-claudex turns --project claudex
+scriber turns --project scriber
 
 # p95 as a single number
-claudex turns --project claudex --json | jq '.[0].p95_duration_ms'
+scriber turns --project scriber --json | jq '.[0].p95_duration_ms'
 ```
 
 ## Columns
@@ -52,7 +52,7 @@ claudex turns --project claudex --json | jq '.[0].p95_duration_ms'
 ```json
 [
   {
-    "project": "/Users/you/projects/claudex",
+    "project": "/Users/you/projects/scriber",
     "turn_count": 1420,
     "avg_duration_ms": 4132.0,
     "p50_duration_ms": 2811.0,
@@ -72,6 +72,6 @@ one turn add to that turn's duration.
 
 - **No `--no-index`.** Turn durations are derived during ingest; the file-scan
   fallback would re-parse every session just to compute them. Run
-  `claudex index` if you want a fresh measurement.
+  `scriber index` if you want a fresh measurement.
 - **Outliers.** A single 10-minute thinking turn will spike the `max` but
   barely move `p50`. Report both.

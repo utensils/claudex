@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/claudex", "crates/claudex-cli"]
+members = ["crates/scriber", "crates/scriber-cli"]
 resolver = "3"
 
 [workspace.package]
@@ -8,9 +8,9 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 authors = ["James Brink <brink.james@gmail.com>"]
-homepage = "https://utensils.io/claudex/"
-documentation = "https://utensils.io/claudex/"
-repository = "https://github.com/utensils/claudex"
+homepage = "https://utensils.io/scriber/"
+documentation = "https://utensils.io/scriber/"
+repository = "https://github.com/utensils/scriber"
 
 [workspace.dependencies]
 anyhow = "1"

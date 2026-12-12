@@ -3,7 +3,7 @@
 Provider health and sync status.
 
 ```bash
-claudex providers [--json] [--deep] [filters]
+scriber providers [--json] [--deep] [filters]
 ```
 
 Shows each enabled provider root, discovered transcript count, indexed rows,
@@ -15,7 +15,7 @@ configured extra directories; `root_dir` remains the primary root for compatibil
 Examples:
 
 ```bash
-claudex providers
-claudex providers --provider codex,openclaw --json
-claudex providers --deep
+scriber providers
+scriber providers --provider codex,openclaw --json
+scriber providers --deep
 ```

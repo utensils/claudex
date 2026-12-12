@@ -5,7 +5,7 @@ Generate shell completion scripts.
 ## Usage
 
 ```bash
-claudex completions <shell>
+scriber completions <shell>
 ```
 
 `<shell>` is one of: `bash`, `zsh`, `fish`, `elvish`, `powershell`.
@@ -16,7 +16,7 @@ claudex completions <shell>
 
 ```bash
 # Add to ~/.zshrc
-source <(claudex completions zsh)
+source <(scriber completions zsh)
 ```
 
 Uses a custom completer (not clap's default) that:
@@ -29,7 +29,7 @@ Uses a custom completer (not clap's default) that:
 
 ```bash
 # Add to ~/.bashrc
-source <(claudex completions bash)
+source <(scriber completions bash)
 ```
 
 Requires `bash-completion` to be installed and sourced.
@@ -38,22 +38,22 @@ Requires `bash-completion` to be installed and sourced.
 
 ```bash
 # Test in the current shell
-claudex completions fish | source
+scriber completions fish | source
 
 # Persist
-claudex completions fish > ~/.config/fish/completions/claudex.fish
+scriber completions fish > ~/.config/fish/completions/scriber.fish
 ```
 
 ### elvish
 
 ```sh
-eval (claudex completions elvish | slurp)
+eval (scriber completions elvish | slurp)
 ```
 
 ### PowerShell
 
 ```powershell
-claudex completions powershell | Out-String | Invoke-Expression
+scriber completions powershell | Out-String | Invoke-Expression
 ```
 
 ## What gets completed

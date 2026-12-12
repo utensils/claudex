@@ -65,8 +65,8 @@ jobs:
           git checkout "$branch"
           scripts/release/sync-release-pr.sh
           if ! git diff --quiet; then
-            git config user.name "claudex-release-plz[bot]"
-            git config user.email "290228096+claudex-release-plz[bot]@users.noreply.github.com"
+            git config user.name "scriber-release-plz[bot]"
+            git config user.email "290228096+scriber-release-plz[bot]@users.noreply.github.com"
             git commit -am "chore(release): sync product version surfaces"
             git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:$branch"
           else

@@ -3,10 +3,10 @@
 # Arch Linux container. See packaging/aur/test/Dockerfile.
 #
 # Usage:
-#   scripts/aur/test-in-docker.sh                   # claudex-bin (default)
-#   scripts/aur/test-in-docker.sh claudex-bin
-#   scripts/aur/test-in-docker.sh claudex
-#   scripts/aur/test-in-docker.sh claudex-git
+#   scripts/aur/test-in-docker.sh                   # scriber-bin (default)
+#   scripts/aur/test-in-docker.sh scriber-bin
+#   scripts/aur/test-in-docker.sh scriber
+#   scripts/aur/test-in-docker.sh scriber-git
 #   scripts/aur/test-in-docker.sh --rebuild [pkg]   # force image rebuild
 #   scripts/aur/test-in-docker.sh --shell [pkg]     # drop into a shell
 #                                                   # after the build
@@ -20,7 +20,7 @@
 #     image rebuild.
 set -euo pipefail
 
-IMAGE="claudex-aur-test"
+IMAGE="scriber-aur-test"
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DOCKERFILE="${REPO_ROOT}/packaging/aur/test/Dockerfile"
 CONTEXT="${REPO_ROOT}/packaging/aur/test"
@@ -52,7 +52,7 @@ while [ "$#" -gt 0 ]; do
       sed -n '2,18p' "$0" >&2
       exit 0
       ;;
-    claudex-bin|claudex|claudex-git)
+    scriber-bin|scriber|scriber-git)
       pkgname="$1"
       ;;
     *)
@@ -63,7 +63,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 
-pkgname="${pkgname:-claudex-bin}"
+pkgname="${pkgname:-scriber-bin}"
 
 # (Re)build the image if asked or if it's missing. Cached layers
 # make subsequent runs effectively instant — the only slow path is
@@ -86,8 +86,8 @@ cp -a /workspace/packaging/aur/${pkgname}/. "\$workdir/"
 cd "\$workdir"
 echo "==> makepkg -si --noconfirm --needed (pkg: ${pkgname})"
 makepkg -si --noconfirm --needed
-echo "==> smoke test: \$(which claudex)"
-claudex --version
+echo "==> smoke test: \$(which scriber)"
+scriber --version
 echo "✓ ${pkgname} builds, installs, runs"
 INNER
 )

@@ -2,7 +2,7 @@
 layout: home
 
 hero:
-  name: claudex
+  name: scriber
   text: Query your AI coding sessions
   tagline:
     A Rust CLI that indexes the local transcripts of Claude Code, OpenAI Codex,
@@ -17,7 +17,7 @@ hero:
       link: /commands/
     - theme: alt
       text: GitHub
-      link: https://github.com/utensils/claudex
+      link: https://github.com/utensils/scriber
 
 features:
   - title: Six providers, one index
@@ -62,49 +62,49 @@ features:
 ## At a glance
 
 <div class="terminal">
-<span class="prompt">$</span> claudex summary<br>
+<span class="prompt">$</span> scriber summary<br>
 <br>
 <span class="comment"># How much have I spent on Codex this month?</span><br>
-<span class="prompt">$</span> claudex cost --provider codex --since 30d<br>
+<span class="prompt">$</span> scriber cost --provider codex --since 30d<br>
 <br>
 <span class="comment"># Top 5 projects by cost across all providers</span><br>
-<span class="prompt">$</span> claudex cost --limit 5<br>
+<span class="prompt">$</span> scriber cost --limit 5<br>
 <br>
 <span class="comment"># Which files get touched most across all my projects?</span><br>
-<span class="prompt">$</span> claudex files --limit 10<br>
+<span class="prompt">$</span> scriber files --limit 10<br>
 <br>
 <span class="comment"># Find every session where I discussed "migrations"</span><br>
-<span class="prompt">$</span> claudex search migrations<br>
+<span class="prompt">$</span> scriber search migrations<br>
 <br>
 <span class="comment"># Export one session as Markdown</span><br>
-<span class="prompt">$</span> claudex export &lt;session-prefix&gt; --output session.md<br>
+<span class="prompt">$</span> scriber export &lt;session-prefix&gt; --output session.md<br>
 </div>
 
 ## Install
 
 ```bash
 # With Cargo
-cargo install claudex-cli
+cargo install scriber-cli
 
 # Or with Nix flakes
-nix run github:utensils/claudex -- summary
+nix run github:utensils/scriber -- summary
 
 # Or from a local checkout
-git clone https://github.com/utensils/claudex
-cd claudex && nix develop && cargo build --release -p claudex-cli --bin claudex
+git clone https://github.com/utensils/scriber
+cd scriber && nix develop && cargo build --release -p scriber-cli --bin scriber
 ```
 
 See the full [installation guide](/guide/installation) for Nix, devshell, and
 shell-completion setup.
 
-## Why claudex?
+## Why scriber?
 
 Claude Code, OpenAI Codex, GitHub Copilot, Pi, OMP, Gemini CLI, OpenCode, Cline, Roo Code, and OpenClaw each persist every conversation as local
 transcripts — every user turn, every assistant message, every tool call, every
 token-usage block, every file modification — but those files are flat logs in
 several different formats, not a queryable store.
 
-claudex reads them once, normalizes them into one SQLite index, and gives
+scriber reads them once, normalizes them into one SQLite index, and gives
 you a CLI that answers questions like:
 
 - _How much have I spent on Codex versus Claude this month?_
@@ -116,11 +116,11 @@ you a CLI that answers questions like:
 
 The index is **additive** — sessions you archive or delete from disk stay in
 your history. No cloud. No daemon. No background service. Just a small Rust
-binary and a SQLite file under `~/.claudex/`.
+binary and a SQLite file under `~/.scriber/`.
 
 ## Next steps
 
-- **New here?** Start with [What is claudex?](/guide/) and
+- **New here?** Start with [What is scriber?](/guide/) and
   [Quickstart](/guide/quickstart).
 - **Hunting for a specific command?** Jump to
   [Commands overview](/commands/).

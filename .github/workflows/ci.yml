@@ -76,7 +76,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --release -p claudex-cli --bin claudex
+      - run: cargo build --release -p scriber-cli --bin scriber
 
   package:
     runs-on: ubuntu-latest
@@ -88,12 +88,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check release contract
         run: scripts/release/check-release-contract.sh
-      - run: cargo package -p claudex --locked
-      # `claudex-cli` depends on the same-version `claudex` library crate.
+      - run: cargo package -p scriber --locked
+      # `scriber-cli` depends on the same-version `scriber` library crate.
       # Before release, that exact library version is not on crates.io yet, so
       # a verified CLI package is only possible in the publish job after the
       # library crate has been published and resolved.
-      - run: cargo package -p claudex-cli --list --locked
+      - run: cargo package -p scriber-cli --list --locked
 
   coverage:
     runs-on: ubuntu-latest

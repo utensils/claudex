@@ -4,7 +4,7 @@
 # /workspace and runs `makepkg -si` against one of the in-tree
 # PKGBUILDs, then sanity-checks the installed binary.
 #
-# Why this exists: claudex is a CLI, so there's no GUI to render —
+# Why this exists: scriber is a CLI, so there's no GUI to render —
 # all we need is a real Arch userland with makepkg and the Rust
 # toolchain. That keeps the image well under what Claudette's
 # XFCE/noVNC variant needs.
@@ -28,7 +28,7 @@ RUN pacman-key --init && pacman-key --populate archlinux
 
 # Refresh + install the build toolchain in one layer. `base-devel`
 # pulls in makepkg, fakeroot, gcc, etc. `rust` + `cargo` cover the
-# source-build PKGBUILDs (`claudex`, `claudex-git`). `git` is
+# source-build PKGBUILDs (`scriber`, `scriber-git`). `git` is
 # needed for VCS sources; `sudo` for makepkg's `pacman -U` step
 # under the unprivileged builder user.
 RUN pacman -Sy --noconfirm archlinux-keyring && \

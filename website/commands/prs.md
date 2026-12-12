@@ -6,7 +6,7 @@ or PR URLs that appeared in the conversation.
 ## Usage
 
 ```bash
-claudex prs [-p/--project <substr>] [-l/--limit <n>] [--json]
+scriber prs [-p/--project <substr>] [-l/--limit <n>] [--json]
 ```
 
 ## Flags
@@ -27,13 +27,13 @@ report shares: `--provider`, `--model`, `--since`, `--until`, and
 
 ```bash
 # Every PR-linked session, most recent first
-claudex prs --limit 20
+scriber prs --limit 20
 
 # Just one repo
-claudex prs --project claudex
+scriber prs --project scriber
 
 # Count PRs per project
-claudex prs --json | jq 'group_by(.project) | map({project: .[0].project, count: length})'
+scriber prs --json | jq 'group_by(.project) | map({project: .[0].project, count: length})'
 ```
 
 ## Columns
@@ -52,12 +52,12 @@ claudex prs --json | jq 'group_by(.project) | map({project: .[0].project, count:
 ```json
 [
   {
-    "project": "/Users/you/projects/claudex",
+    "project": "/Users/you/projects/scriber",
     "session_id": "7671fcc3-0a7d-49bf-9996-e6c98129f005",
     "timestamp": "2026-04-19T02:58:27.597Z",
     "pr_number": 13,
-    "pr_repository": "utensils/claudex",
-    "pr_url": "https://github.com/utensils/claudex/pull/13"
+    "pr_repository": "utensils/scriber",
+    "pr_url": "https://github.com/utensils/scriber/pull/13"
   }
 ]
 ```

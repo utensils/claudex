@@ -184,43 +184,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
-name = "claudex"
-version = "0.16.1"
-dependencies = [
- "anyhow",
- "chrono",
- "dirs",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "zstd",
-]
-
-[[package]]
-name = "claudex-cli"
-version = "0.16.1"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "clap_complete",
- "claudex",
- "comfy-table",
- "dirs",
- "flate2",
- "indicatif",
- "libc",
- "owo-colors",
- "rusqlite",
- "serde_json",
- "sha2",
- "tar",
- "tempfile",
- "terminal_size",
-]
-
-[[package]]
 name = "colorchoice"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -885,6 +848,43 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "scriber"
+version = "0.16.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
+name = "scriber-cli"
+version = "0.16.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "clap_complete",
+ "comfy-table",
+ "dirs",
+ "flate2",
+ "indicatif",
+ "libc",
+ "owo-colors",
+ "rusqlite",
+ "scriber",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "terminal_size",
+]
 
 [[package]]
 name = "semver"

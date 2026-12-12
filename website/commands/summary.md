@@ -6,7 +6,7 @@ first.
 ## Usage
 
 ```bash
-claudex summary [--json] [--no-index] [--plan <api|flat-monthly:USD>] [filters]
+scriber summary [--json] [--no-index] [--plan <api|flat-monthly:USD>] [filters]
 ```
 
 ## What it shows
@@ -39,17 +39,17 @@ Also accepts the shared [filter flags](/guide/providers): `--provider`,
 ## Example
 
 ```bash
-claudex summary
+scriber summary
 ```
 
 ```bash
-claudex summary --json | jq '.total_cost_usd'
+scriber summary --json | jq '.total_cost_usd'
 ```
 
 ```bash
 # Pro Max user: how much value am I extracting from a $250/mo plan?
-claudex summary --plan flat-monthly:250
-claudex summary --plan flat-monthly:250 --json | jq '.leverage_this_week_multiple'
+scriber summary --plan flat-monthly:250
+scriber summary --plan flat-monthly:250 --json | jq '.leverage_this_week_multiple'
 ```
 
 ## JSON shape (default — `--plan api`)
@@ -70,14 +70,14 @@ claudex summary --plan flat-monthly:250 --json | jq '.leverage_this_week_multipl
   "avg_turn_duration_ms": 4132,
   "pr_count": 14,
   "files_modified_count": 842,
-  "top_projects": [{ "project": "claudex", "sessions": 41 }],
+  "top_projects": [{ "project": "scriber", "sessions": 41 }],
   "top_tools": [{ "tool": "Edit", "calls": 1240 }],
   "top_stop_reasons": [{ "stop_reason": "end_turn", "count": 812 }],
   "model_distribution": [
     { "model": "claude-opus-4-7", "sessions": 12, "cost_usd": 210.44 }
   ],
   "most_recent": {
-    "project": "claudex",
+    "project": "scriber",
     "session_id": "e1a2f4...",
     "date": "2026-04-18T14:22:13+00:00",
     "model": "claude-sonnet-5",

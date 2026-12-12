@@ -1,19 +1,19 @@
 #!/bin/sh
-# Install claudex — query, search, and analyze Claude Code sessions
-# https://github.com/utensils/claudex
+# Install scriber — query, search, and analyze Claude Code sessions
+# https://github.com/utensils/scriber
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/utensils/claudex/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/utensils/scriber/main/install.sh | sh
 #
 # Options (via environment):
-#   CLAUDEX_INSTALL_DIR  — install directory (default: ~/.local/bin)
-#   CLAUDEX_VERSION      — release tag (default: latest)
+#   SCRIBER_INSTALL_DIR  — install directory (default: ~/.local/bin; also honors CLAUDEX_INSTALL_DIR)
+#   SCRIBER_VERSION      — release tag (default: latest; also honors CLAUDEX_VERSION)
 
 set -e
 
-REPO="utensils/claudex"
-VERSION="${CLAUDEX_VERSION:-latest}"
-INSTALL_DIR="${CLAUDEX_INSTALL_DIR:-$HOME/.local/bin}"
+REPO="utensils/scriber"
+VERSION="${SCRIBER_VERSION:-${CLAUDEX_VERSION:-latest}}"
+INSTALL_DIR="${SCRIBER_INSTALL_DIR:-${CLAUDEX_INSTALL_DIR:-$HOME/.local/bin}}"
 
 # Detect platform
 OS="$(uname -s)"
@@ -22,8 +22,8 @@ ARCH="$(uname -m)"
 case "${OS}" in
     Linux)
         case "${ARCH}" in
-            x86_64)          ASSET="claudex-x86_64-unknown-linux-gnu.tar.gz" ;;
-            aarch64|arm64)   ASSET="claudex-aarch64-unknown-linux-gnu.tar.gz" ;;
+            x86_64)          ASSET="scriber-x86_64-unknown-linux-gnu.tar.gz" ;;
+            aarch64|arm64)   ASSET="scriber-aarch64-unknown-linux-gnu.tar.gz" ;;
             *)
                 echo "Error: unsupported Linux architecture: ${ARCH}" >&2
                 exit 1
@@ -32,8 +32,8 @@ case "${OS}" in
         ;;
     Darwin)
         case "${ARCH}" in
-            arm64|aarch64)   ASSET="claudex-aarch64-apple-darwin.tar.gz" ;;
-            x86_64)          ASSET="claudex-x86_64-apple-darwin.tar.gz" ;;
+            arm64|aarch64)   ASSET="scriber-aarch64-apple-darwin.tar.gz" ;;
+            x86_64)          ASSET="scriber-x86_64-apple-darwin.tar.gz" ;;
             *)
                 echo "Error: unsupported macOS architecture: ${ARCH}" >&2
                 exit 1
@@ -42,9 +42,9 @@ case "${OS}" in
         ;;
     *)
         echo "Error: unsupported OS: ${OS}" >&2
-        echo "  claudex ships prebuilt binaries for Linux and macOS only." >&2
+        echo "  scriber ships prebuilt binaries for Linux and macOS only." >&2
         echo "  For other platforms, install via cargo:" >&2
-        echo "    cargo install claudex-cli" >&2
+        echo "    cargo install scriber-cli" >&2
         exit 1
         ;;
 esac
@@ -60,9 +60,9 @@ else
     SUMS_URL="https://github.com/${REPO}/releases/download/${VERSION}/SHA256SUMS"
 fi
 
-echo "Installing claudex (${VERSION}) for ${OS}/${ARCH}..."
+echo "Installing scriber (${VERSION}) for ${OS}/${ARCH}..."
 echo "  from: ${URL}"
-echo "  to:   ${INSTALL_DIR}/claudex"
+echo "  to:   ${INSTALL_DIR}/scriber"
 
 # Require curl
 if ! command -v curl >/dev/null 2>&1; then
@@ -85,7 +85,7 @@ fi
 
 # Best-effort checksum verification against SHA256SUMS from the same release
 if curl -fsSL "${SUMS_URL}" -o "${TMPDIR}/SHA256SUMS" 2>/dev/null; then
-    EXPECTED="$(grep " ${ASSET}\$" "${TMPDIR}/SHA256SUMS" | awk '{print $1}')"
+    EXPECTED="$(grep " ${ASSET}\$" "${TMPDIR}/SHA256SUMS" | awk '{print $1}' || true)"
     if [ -n "${EXPECTED}" ]; then
         if command -v sha256sum >/dev/null 2>&1; then
             ACTUAL="$(sha256sum "${TMPDIR}/${ASSET}" | awk '{print $1}')"
@@ -104,15 +104,25 @@ if curl -fsSL "${SUMS_URL}" -o "${TMPDIR}/SHA256SUMS" 2>/dev/null; then
 fi
 
 tar -xzf "${TMPDIR}/${ASSET}" -C "${TMPDIR}"
-install -m 755 "${TMPDIR}/claudex" "${INSTALL_DIR}/claudex"
+install -m 755 "${TMPDIR}/scriber" "${INSTALL_DIR}/scriber"
 
 # macOS: remove quarantine attribute if present
 if [ "${OS}" = "Darwin" ]; then
-    xattr -d com.apple.quarantine "${INSTALL_DIR}/claudex" 2>/dev/null || true
+    xattr -d com.apple.quarantine "${INSTALL_DIR}/scriber" 2>/dev/null || true
+fi
+
+# Seamless upgrade from legacy claudex: if a standalone claudex binary exists
+# in the same install directory, atomically replace it with a claudex -> scriber symlink.
+if [ -f "${INSTALL_DIR}/claudex" ] && [ ! -L "${INSTALL_DIR}/claudex" ]; then
+    TMP_LINK="${INSTALL_DIR}/.claudex-link.$$"
+    rm -f "${TMP_LINK}"
+    ln -s scriber "${TMP_LINK}"
+    mv -f "${TMP_LINK}" "${INSTALL_DIR}/claudex"
+    echo "Migrated legacy ${INSTALL_DIR}/claudex -> scriber (symlink)"
 fi
 
 echo ""
-echo "claudex installed to ${INSTALL_DIR}/claudex"
+echo "scriber installed to ${INSTALL_DIR}/scriber"
 
 # Check if install dir is in PATH
 case ":${PATH}:" in
@@ -126,4 +136,4 @@ case ":${PATH}:" in
         ;;
 esac
 
-"${INSTALL_DIR}/claudex" --version
+"${INSTALL_DIR}/scriber" --version

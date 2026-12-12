@@ -5,7 +5,7 @@ Tool-usage frequency — how often you reach for Bash, Edit, Read, Grep, etc.
 ## Usage
 
 ```bash
-claudex tools [-p/--project <substr>] [--per-session]
+scriber tools [-p/--project <substr>] [--per-session]
               [-l/--limit <n>] [--json] [--no-index]
 ```
 
@@ -29,13 +29,13 @@ report shares: `--provider`, `--model`, `--since`, `--until`, and
 
 ```bash
 # Global tool usage
-claudex tools --limit 15
+scriber tools --limit 15
 
 # Tool usage inside one project
-claudex tools --project claudex
+scriber tools --project scriber
 
 # Per-session breakdown for one project
-claudex tools --project claudex --per-session --limit 50
+scriber tools --project scriber --per-session --limit 50
 ```
 
 ## Columns (aggregated)
@@ -73,7 +73,7 @@ tool the session touched.
 ```json
 [
   {
-    "project": "/Users/you/projects/claudex",
+    "project": "/Users/you/projects/scriber",
     "session_id": "0272bcdb-aea1-4d8c-b80c-809b07154b8a",
     "date": "2026-04-19T02:50:53.545+00:00",
     "tools": {
@@ -89,7 +89,7 @@ Note the per-session `tools` is a **nested object** (`tool_name → count`),
 not a flat array. To flatten in jq:
 
 ```bash
-claudex tools --per-session --json \
+scriber tools --per-session --json \
   | jq '.[] | {session: .session_id, tools: (.tools | to_entries | map({tool: .key, count: .value}))}'
 ```
 

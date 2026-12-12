@@ -5,7 +5,7 @@ List sessions grouped by project, sorted by recency.
 ## Usage
 
 ```bash
-claudex sessions [-p/--project <substr>] [--file <substr>]
+scriber sessions [-p/--project <substr>] [--file <substr>]
                  [-l/--limit <n>] [--json] [--no-index]
 ```
 
@@ -29,16 +29,16 @@ report shares: `--provider`, `--model`, `--since`, `--until`, and
 
 ```bash
 # 10 most recent sessions across all projects
-claudex sessions --limit 10
+scriber sessions --limit 10
 
 # All sessions in one project
-claudex sessions --project claudex --limit 100
+scriber sessions --project scriber --limit 100
 
 # Sessions that touched one file
-claudex sessions --file src/index.rs
+scriber sessions --file src/index.rs
 
 # JSON for piping
-claudex sessions --json --limit 5
+scriber sessions --json --limit 5
 ```
 
 ## Columns
@@ -57,7 +57,7 @@ claudex sessions --json --limit 5
 ```json
 [
   {
-    "project": "claudex",
+    "project": "scriber",
     "session_id": "e1a2f4e8-...",
     "file_path": "/Users/you/.claude/projects/.../e1a2f4e8....jsonl",
     "date": "2026-04-18T14:22:13+00:00",

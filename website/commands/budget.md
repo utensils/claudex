@@ -3,7 +3,7 @@
 Monthly budget burn and projection.
 
 ```bash
-claudex budget --monthly USD [--json] [filters]
+scriber budget --monthly USD [--json] [filters]
 ```
 
 By default the period starts on the first day of the current local month. Pass
@@ -12,6 +12,6 @@ By default the period starts on the first day of the current local month. Pass
 Examples:
 
 ```bash
-claudex budget --monthly 250
-claudex budget --monthly 50 --provider codex --json
+scriber budget --monthly 250
+scriber budget --monthly 50 --provider codex --json
 ```

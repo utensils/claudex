@@ -5,7 +5,7 @@ Detailed drill-down for one session.
 ## Usage
 
 ```bash
-claudex session <selector> [-p/--project <substr>] [--json] [--no-index]
+scriber session <selector> [-p/--project <substr>] [--json] [--no-index]
 ```
 
 ## Flags
@@ -21,13 +21,13 @@ claudex session <selector> [-p/--project <substr>] [--json] [--no-index]
 
 ```bash
 # Inspect one session in text form
-claudex session e1a2f4
+scriber session e1a2f4
 
 # JSON for automation
-claudex session e1a2f4 --json
+scriber session e1a2f4 --json
 
 # Ambiguous selector? Narrow it
-claudex session ab --project claudex
+scriber session ab --project scriber
 ```
 
 ## What it shows
@@ -42,7 +42,7 @@ claudex session ab --project claudex
 
 ```json
 {
-  "project": "/Users/you/projects/claudex",
+  "project": "/Users/you/projects/scriber",
   "file_path": "/Users/you/.claude/projects/.../e1a2f4....jsonl",
   "session_id": "e1a2f4e8-...",
   "date": "2026-04-18T14:22:13+00:00",
@@ -104,6 +104,6 @@ claudex session ab --project claudex
   matching is the fallback when the selector does not look like a Claude
   session-ID prefix.
 - **Exactly one session.** `session` is not a batch command. If the selector
-  matches more than one session, claudex stops and asks you to refine it.
+  matches more than one session, scriber stops and asks you to refine it.
 - **Use `export` for transcripts.** `session` is an analysis report; it does
   not dump the full message history. [`export`](/commands/export) does.

@@ -5,7 +5,7 @@ Call counts, token usage, and cost broken down per model.
 ## Usage
 
 ```bash
-claudex models [-p/--project <substr>] [--json]
+scriber models [-p/--project <substr>] [--json]
 ```
 
 ## Flags
@@ -25,16 +25,16 @@ report shares: `--provider`, `--model`, `--since`, `--until`, and
 
 ```bash
 # Global breakdown
-claudex models
+scriber models
 
 # One project
-claudex models --project claudex
+scriber models --project scriber
 
 # All Opus rows (any variant)
-claudex models --json | jq '.[] | select(.model_family == "Opus")'
+scriber models --json | jq '.[] | select(.model_family == "Opus")'
 
 # Top model by cost
-claudex models --json | jq 'sort_by(-.cost_usd)[0] | {model, cost_usd}'
+scriber models --json | jq 'sort_by(-.cost_usd)[0] | {model, cost_usd}'
 ```
 
 ## Columns

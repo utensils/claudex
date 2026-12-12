@@ -71,9 +71,9 @@ Notes:
 | [`export`](/commands/export)           | Dump a session transcript as Markdown or JSON.                                          |
 | [`watch`](/commands/watch)             | Tail Claude Code's `--debug-file` log in real time.                                     |
 | [`index`](/commands/index-cmd)         | Manage the SQLite index — force sync or full rebuild.                                   |
-| [`update`](/commands/update)           | Self-update claudex, or print the right upgrade recipe for Nix / cargo / brew installs. |
+| [`update`](/commands/update)           | Self-update scriber, or print the right upgrade recipe for Nix / cargo / brew installs. |
 | [`completions`](/commands/completions) | Generate shell completion scripts.                                                      |
-| [`skills`](/commands/skills)           | Generate or install the claudex agent skill for Claude Code, Codex, Pi, or OpenClaw.    |
+| [`skills`](/commands/skills)           | Generate or install the scriber agent skill for Claude Code, Codex, Pi, or OpenClaw.    |
 
 ## Conventions
 

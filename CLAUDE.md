@@ -2,14 +2,14 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-# claudex — Architecture & Development Guide
+# scriber — Architecture & Development Guide
 
 > Query, search, and analyze Claude Code sessions from the command line.
 
-claudex is a Rust workspace (edition 2024, MSRV 1.95) with a reusable
-`claudex` library crate and a `claudex-cli` package that installs a binary
-named `claudex`. The project reads local agent transcripts, ingests them into
-a SQLite index at `~/.claudex/index.db`, and exposes both typed library queries
+scriber is a Rust workspace (edition 2024, MSRV 1.95) with a reusable
+`scriber` library crate and a `scriber-cli` package that installs a binary
+named `scriber`. The project reads local agent transcripts, ingests them into
+a SQLite index at `~/.scriber/index.db`, and exposes both typed library queries
 and CLI reports.
 
 ## Build & Development Commands
@@ -17,8 +17,8 @@ and CLI reports.
 ### Nix (preferred)
 
 ```bash
-nix build          # Build claudex (uses crane)
-nix run            # Run claudex
+nix build          # Build scriber (uses crane)
+nix run            # Run scriber
 nix develop        # Enter devshell (auto via direnv)
 nix fmt            # Format Nix + Rust (nixfmt + rustfmt)
 nix flake check    # Validate formatting + flake
@@ -28,12 +28,12 @@ nix flake check    # Validate formatting + flake
 
 | Category | Command | Description |
 |----------|---------|-------------|
-| build | `build` / `build-release` | `cargo build -p claudex-cli --bin claudex` / release variant |
+| build | `build` / `build-release` | `cargo build -p scriber-cli --bin scriber` / release variant |
 | check | `check` / `clippy` / `fmt` / `fmt-check` | Individual checks |
 | check | `run-tests` | `cargo test --workspace` |
 | check | `ci-local` | fmt-check → check → clippy → test → build (mirrors CI exactly) |
 | check | `coverage` | `cargo llvm-cov --workspace --summary-only` (pass `--html` for browsable report) |
-| run | `claudex` | `cargo run -p claudex-cli --bin claudex -- "$@"` |
+| run | `scriber` | `cargo run -p scriber-cli --bin scriber -- "$@"` |
 | docs | `docs-dev` / `docs-build` / `docs-preview` | VitePress dev server / static build / preview of `website/` |
 | docs | `docs-fmt` / `docs-fmt-check` | prettier format / check (`docs-fmt-check` matches the CI `docs` job) |
 
@@ -41,8 +41,8 @@ nix flake check    # Validate formatting + flake
 
 ```bash
 cargo test store::tests::decode_hidden_dir          # one unit test
-cargo test -p claudex --test index_tests -- name_of_test_fn
-cargo test -p claudex-cli --test cli_tests -- name_of_test_fn
+cargo test -p scriber --test index_tests -- name_of_test_fn
+cargo test -p scriber-cli --test cli_tests -- name_of_test_fn
 cargo test decode_                                  # all tests whose name contains decode_
 ```
 
@@ -52,8 +52,8 @@ Four workflows:
 
 | Workflow | Trigger | Purpose |
 |----------|---------|---------|
-| `ci.yml` | push to `main`, pull_request to `main` | `docs` (bun fmt:check + build), workspace `fmt`, `check`, `clippy -D warnings`, `test`, `cargo build --release -p claudex-cli --bin claudex`, and package checks. Plus non-blocking `coverage` (cargo llvm-cov → Codecov). |
-| `pages.yml` | push to `main` touching `website/**` | Builds VitePress and deploys to GitHub Pages via `actions/deploy-pages@v4`. Base path `/claudex/`. |
+| `ci.yml` | push to `main`, pull_request to `main` | `docs` (bun fmt:check + build), workspace `fmt`, `check`, `clippy -D warnings`, `test`, `cargo build --release -p scriber-cli --bin scriber`, and package checks. Plus non-blocking `coverage` (cargo llvm-cov → Codecov). |
+| `pages.yml` | push to `main` touching `website/**` | Builds VitePress and deploys to GitHub Pages via `actions/deploy-pages@v4`. Base path `/scriber/`. |
 | `release-plz.yml` | push to `main` | Maintains the product release PR and creates the single `vX.Y.Z` tag after that PR merges. |
 | `release.yml` | push of `vX.Y.Z`, or manual `workflow_dispatch` with required `tag` input | Builds prebuilt binaries (4 targets), publishes crates.io packages, publishes the GitHub Release, and pushes to the AUR. See [Release process](#release-process). |
 
@@ -65,9 +65,9 @@ exactly.
 Releases are driven by [release-plz](https://release-plz.dev/)
 (`.github/workflows/release-plz.yml` + `release-plz.toml`). **There is no manual
 version bump and no `release/vX.Y.Z` branch.** Both crates inherit one product
-version from root `[workspace.package]`. `claudex-cli` is the designated product
+version from root `[workspace.package]`. `scriber-cli` is the designated product
 package because it depends on the library, so a change in either package moves
-the shipped CLI. It owns the one root `CHANGELOG.md` (including `claudex`
+the shipped CLI. It owns the one root `CHANGELOG.md` (including `scriber`
 commits) and the one unprefixed `vX.Y.Z` tag. There are no package-local
 changelogs.
 
@@ -88,7 +88,7 @@ guards these invariants in CI.
    bot-authored sync commit updates documentation version surfaces.
 3. **Merge the release PR.** release-plz creates the single `vX.Y.Z` tag.
    That tag triggers `release.yml`, which builds the four target binaries,
-   publishes `claudex` then `claudex-cli` to crates.io, creates a draft GitHub
+   publishes `scriber` then `scriber-cli` to crates.io, creates a draft GitHub
    Release from the exact root changelog entry, attaches assets + `SHA256SUMS`,
    lifts the release, and publishes to the AUR.
 
@@ -112,14 +112,14 @@ release:
 | Surface | Field | How |
 |---------|-------|-----|
 | root `Cargo.toml` | `[workspace.package].version` | release-plz workspace version |
-| `crates/claudex*/Cargo.toml` | `version.workspace = true`; internal path dependency requirement | inherited version + release-plz dependency update |
-| `Cargo.lock` | the `claudex` / `claudex-cli` `[[package]]` blocks | release-plz/Cargo update |
-| root `CHANGELOG.md` | authoritative project history; one product version section | `claudex-cli` changelog with `changelog_include = ["claudex"]` |
+| `crates/scriber*/Cargo.toml` | `version.workspace = true`; internal path dependency requirement | inherited version + release-plz dependency update |
+| `Cargo.lock` | the `scriber` / `scriber-cli` `[[package]]` blocks | release-plz/Cargo update |
+| root `CHANGELOG.md` | authoritative project history; one product version section | `scriber-cli` changelog with `changelog_include = ["scriber"]` |
 | `flake.nix` | nothing — reads the root workspace version and CLI description via `fromTOML` | n/a |
 | `website/.vitepress/config.ts` | `text: 'vX.Y.Z'` nav entry | bot sync + `// x-release-plz-version` marker |
-| `README.md` and crate READMEs | `CLAUDEX_VERSION=vX.Y.Z`, `claudex = "X.Y.Z"`, and `--version X.Y.Z` snippets | bot sync + release-plz markers |
+| `README.md` and crate READMEs | `SCRIBER_VERSION=vX.Y.Z`, `scriber = "X.Y.Z"`, and `--version X.Y.Z` snippets | bot sync + release-plz markers |
 | `website/reference/library.md` | library install snippet | bot sync + release-plz marker |
-| `packaging/aur/*/PKGBUILD` | `pkgver` + `sha256sums` | CI runs `scripts/aur/update-pkgbuild.sh` (`claudex-bin`/`claudex`); `claudex-git` hand-bumped only |
+| `packaging/aur/*/PKGBUILD` | `pkgver` + `sha256sums` | CI runs `scripts/aur/update-pkgbuild.sh` (`scriber-bin`/`scriber`); `scriber-git` hand-bumped only |
 
 **The `x-release-plz-version` markers are load-bearing.** The sync script only
 rewrites explicitly marked snippets, and CI runs the script plus a clean-diff
@@ -140,7 +140,7 @@ Build matrix targets (4):
 - `x86_64-unknown-linux-gnu`  on `ubuntu-22.04`
 - `aarch64-unknown-linux-gnu` on `ubuntu-22.04-arm`
 
-Per-target: `cargo build --release -p claudex-cli --bin claudex --target <t>
+Per-target: `cargo build --release -p scriber-cli --bin scriber --target <t>
 --locked`, strip, ad-hoc codesign on macOS (strip first — it invalidates the
 signature; unsigned Apple Silicon binaries get SIGKILLed at launch), tar.
 Linux runners are pinned to `ubuntu-22.04` so the glibc ABI floor stays stable
@@ -149,9 +149,9 @@ across runner image upgrades.
 On real releases, crates.io publishing must complete before `publish-release`
 creates the draft, aggregates artifacts, generates `SHA256SUMS`, sets the notes
 to the **exact root changelog section plus a curated Install template**
-(idempotent via a `<!-- claudex-install-instructions -->` marker), uploads
+(idempotent via a `<!-- scriber-install-instructions -->` marker), uploads
 assets, then lifts the draft — which makes it "latest" (what `install.sh` /
-`claudex update` resolve via `/releases/latest`).
+`scriber update` resolve via `/releases/latest`).
 
 ### The install script
 
@@ -159,15 +159,15 @@ assets, then lifts the draft — which makes it "latest" (what `install.sh` /
 `/releases/latest/download/<asset>` redirect from GitHub — **no dependency
 on `api.github.com`**, so it works in environments where the REST API is
 blocked or rate-limited. Verifies against `SHA256SUMS` from the same
-release, installs to `$CLAUDEX_INSTALL_DIR` (default `~/.local/bin`),
-clears macOS quarantine. Override tag with `CLAUDEX_VERSION=v0.2.0`.
+release, installs to `$SCRIBER_INSTALL_DIR` (default `~/.local/bin`),
+clears macOS quarantine. Override tag with `SCRIBER_VERSION=v0.2.0`.
 
 ### Three supported install paths
 
 All documented in `website/guide/installation.md`:
 
 1. **`install.sh`** — prebuilt tarball from GitHub Releases (fastest).
-2. **Cargo** — `cargo install claudex-cli` or `cargo install claudex-cli --version X.Y.Z`.
+2. **Cargo** — `cargo install scriber-cli` or `cargo install scriber-cli --version X.Y.Z`.
 3. **Nix flake** — `nix run`, `nix profile install`, or as a flake input.
    `packages.default` and `apps.default` both carry populated `meta`
    sourced from `Cargo.toml` via `fromTOML`.
@@ -189,7 +189,7 @@ Three invariants worth knowing:
   PKGBUILD is refreshed. Local hand-bumps need
   `makepkg --printsrcinfo > .SRCINFO` (or just let the AUR push fail
   loudly).
-- `claudex-git` is hand-bumped only. `update-pkgbuild.sh` refuses to
+- `scriber-git` is hand-bumped only. `update-pkgbuild.sh` refuses to
   touch it; the `publish-aur` matrix excludes it.
 - The `publish-aur` job is gated on `AUR_SSH_PRIVATE_KEY` being set
   as a repo secret (the maintainer's primary ed25519 key,
@@ -200,7 +200,7 @@ Three invariants worth knowing:
 
 `pages.yml` redeploys automatically on pushes to `main` that touch
 `website/**`. No manual step. Canonical URL:
-<https://utensils.io/claudex/> (org CNAME; `utensils.github.io/claudex/`
+<https://utensils.io/scriber/> (org CNAME; `utensils.github.io/scriber/`
 301-redirects here).
 
 ## Architecture
@@ -218,14 +218,14 @@ VS Code workspaceStorage/**       (VS Code Copilot)    │
 ~/.local/share/opencode/**        (OpenCode DB/JSON)   │
 ~/.trajectory/** + state files     (OpenClaw)           ┘
         │
-        ▼   claudex::providers::* (SessionProvider: enumerate + parse → ProviderRecord)
+        ▼   scriber::providers::* (SessionProvider: enumerate + parse → ProviderRecord)
         ▼
-~/.claudex/index.db  (SQLite, created on demand)
+~/.scriber/index.db  (SQLite, created on demand)
         │   additive/retentive: archived or deleted sessions are RETAINED (present_on_disk=0),
         │   non-destructive ALTER-TABLE migrations, per-provider incremental sync.
-        ▼   claudex::index::IndexStore or claudex::api::Claudex
+        ▼   scriber::index::IndexStore or scriber::api::Scriber
         ▼
-claudex-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palette via ui, JSON via --json)
+scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palette via ui, JSON via --json)
 ```
 
 ### Module layout
@@ -234,54 +234,54 @@ claudex-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
   edition, MSRV, and metadata live under `workspace.package`; dependency
   versions live under `workspace.dependencies`. Both crate manifests inherit
   the product version, which release-plz maintains in the workspace.
-- `crates/claudex/src/lib.rs` — reusable library entrypoint. Re-exports
+- `crates/scriber/src/lib.rs` — reusable library entrypoint. Re-exports
   `api`, `filter`, `index`, `parser`, `plan`, `providers`, `stats`, `store`,
-  `time_utils`, and `types`, plus `claudex_dir()` → `~/.claudex`
-  (`CLAUDEX_DIR` wins unconditionally when set).
-- `crates/claudex/src/api.rs` — preferred public facade (`Claudex`,
-  `ClaudexConfig`, `QueryFilter`, `ProviderKind`) returning typed report
+  `time_utils`, and `types`, plus `scriber_dir()` → `~/.scriber`
+  (`SCRIBER_DIR` wins unconditionally when set).
+- `crates/scriber/src/api.rs` — preferred public facade (`Scriber`,
+  `ScriberConfig`, `QueryFilter`, `ProviderKind`) returning typed report
   structs. Keep terminal rendering and progress UI out of this crate.
-- `crates/claudex/src/filter.rs` — shared provider/model/date/on-disk filter
+- `crates/scriber/src/filter.rs` — shared provider/model/date/on-disk filter
   logic. CLI clap types convert into these library filters instead of
   duplicating business rules.
-- `crates/claudex/src/providers/{mod,claude,codex,copilot,copilot_vscode,openclaw,pi,omp,gemini,opencode,cline,additional}.rs`
+- `crates/scriber/src/providers/{mod,claude,codex,copilot,copilot_vscode,openclaw,pi,omp,gemini,opencode,cline,additional}.rs`
   — provider abstraction. `SessionProvider` + `Provider` enum discover each agent's
   transcripts and normalize them to `ProviderRecord`. `providers/pr.rs` is the
   crate-internal GitHub PR link extractor that populates
   `ProviderRecord::pr_links` (backs the `prs` command).
-- `crates/claudex/src/store.rs` — Claude session file discovery, project path
+- `crates/scriber/src/store.rs` — Claude session file discovery, project path
   decoding, and worktree canonicalization. `SessionStore::at(path)` is a
   test-only constructor.
-- `crates/claudex/src/parser.rs` — Claude JSONL transcript parser and
+- `crates/scriber/src/parser.rs` — Claude JSONL transcript parser and
   `SessionStats` accumulator; `stream_records` reads one record at a time.
-- `crates/claudex/src/types.rs` — token usage and pricing math. `cost_for_model`
+- `crates/scriber/src/types.rs` — token usage and pricing math. `cost_for_model`
   is the single source of truth for computed costs.
-- `crates/claudex/src/index.rs` — `IndexStore` (SQLite via `rusqlite`,
+- `crates/scriber/src/index.rs` — `IndexStore` (SQLite via `rusqlite`,
   bundled), schema migrations, incremental sync, retention, repricing, and
   query methods. `IndexStore::open_at(path)` is a test-only constructor.
-- `crates/claudex-cli/src/main.rs` — clap parser and dispatch. Pre-parses
+- `crates/scriber-cli/src/main.rs` — clap parser and dispatch. Pre-parses
   `--color` before `Cli::parse()` so clap-generated help/errors honor it too.
   `lib.rs` re-exports the CLI modules so integration tests can use them as a
   library.
-- `crates/claudex-cli/src/cli.rs` — clap-only `FilterArgs` / `ProviderArg`,
-  skill clap types, and conversion into `claudex::filter::ResolvedFilter`.
-- `crates/claudex-cli/src/cli_help.rs` — single home for CLI usage examples and
+- `crates/scriber-cli/src/cli.rs` — clap-only `FilterArgs` / `ProviderArg`,
+  skill clap types, and conversion into `scriber::filter::ResolvedFilter`.
+- `crates/scriber-cli/src/cli_help.rs` — single home for CLI usage examples and
   parse-error hints wired into clap.
-- `crates/claudex-cli/src/skill/{mod,templates}.rs` — `claudex skills
-  generate|install`. The committed `.claude/skills/claudex/SKILL.md` is a
-  generated artifact (regenerate: `claudex skills generate --target
+- `crates/scriber-cli/src/skill/{mod,templates}.rs` — `scriber skills
+  generate|install`. The committed `.claude/skills/scriber/SKILL.md` is a
+  generated artifact (regenerate: `scriber skills generate --target
   claude-code --dir . --force`; a drift-guard test enforces it).
-- `crates/claudex-cli/src/ui.rs` — single home for every presentation concern:
+- `crates/scriber-cli/src/ui.rs` — single home for every presentation concern:
   palette, table builder, spinner, number formatters, and color choice.
-- `crates/claudex-cli/src/commands/*.rs` — one module per subcommand:
+- `crates/scriber-cli/src/commands/*.rs` — one module per subcommand:
   `activity`, `budget`, `sessions`, `session`, `cost`, `search`, `tools`,
   `watch`, `summary`, `export`, `index`, `timeline`, `providers`, `turns`,
   `prs`, `files`, `models`, and `update`.
-- `crates/claudex/tests/*.rs` — library and index/provider integration tests,
+- `crates/scriber/tests/*.rs` — library and index/provider integration tests,
   including API facade coverage and dependency hygiene.
-- `crates/claudex-cli/tests/*.rs` — end-to-end subprocess, completions, and
-  skill-template tests. `CARGO_BIN_EXE_claudex` stays valid because the binary
-  target is still named `claudex`.
+- `crates/scriber-cli/tests/*.rs` — end-to-end subprocess, completions, and
+  skill-template tests. `CARGO_BIN_EXE_scriber` stays valid because the binary
+  target is still named `scriber`.
 
 ### Key invariants
 
@@ -291,13 +291,13 @@ claudex-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
   whose root exists (`providers::enabled_default()`). Filtering happens at
   query time (`--provider`), never at sync time — the index always holds
   everything available.
-- **Extra session directories are additive.** `config::SourceConfig` loads `config.json` from the state directory, `CLAUDEX_CONFIG`, or CLI `--config`; repeatable global `--session-dir PROVIDER=PATH` adds directories for every provider. Relative config paths resolve beside the file. `AdditionalProvider` unions and deduplicates all sources before retention reconciliation; the complete root list stamps freshness. Database-backed providers override `source_fingerprint` for virtual session paths. Library callers can use `Claudex::with_sources`.
-- **The index is retentive, not a cache.** A session whose source file is archived or deleted is soft-deleted (`present_on_disk=0`, `archived_at` stamped) and RETAINED with its derived rows + FTS. The ONLY destructive path is `claudex index --force` (`force_rebuild`). Per-provider sync scoping (`WHERE provider = ?`) is mandatory so one provider's sync never archives another's rows.
-- **Index staleness window = 300 s** (`STALE_SECS`), tracked per provider (`last_sync:<id>` / `sessions_root:<id>` meta keys). `claudex index` forces sync; `claudex index --force` wipes and rebuilds.
+- **Extra session directories are additive.** `config::SourceConfig` loads `config.json` from the state directory, `SCRIBER_CONFIG`, or CLI `--config`; repeatable global `--session-dir PROVIDER=PATH` adds directories for every provider. Relative config paths resolve beside the file. `AdditionalProvider` unions and deduplicates all sources before retention reconciliation; the complete root list stamps freshness. Database-backed providers override `source_fingerprint` for virtual session paths. Library callers can use `Scriber::with_sources`.
+- **The index is retentive, not a cache.** A session whose source file is archived or deleted is soft-deleted (`present_on_disk=0`, `archived_at` stamped) and RETAINED with its derived rows + FTS. The ONLY destructive path is `scriber index --force` (`force_rebuild`). Per-provider sync scoping (`WHERE provider = ?`) is mandatory so one provider's sync never archives another's rows.
+- **Index staleness window = 300 s** (`STALE_SECS`), tracked per provider (`last_sync:<id>` / `sessions_root:<id>` meta keys). `scriber index` forces sync; `scriber index --force` wipes and rebuilds.
 - **Schema migrations are forward-only and non-destructive.** Bumping `SCHEMA_VERSION` runs the `migrate_schema` ladder (guarded `ALTER TABLE ADD COLUMN`) — never `DROP`, because retained data can't be rebuilt from disk. Add columns to the `CREATE TABLE IF NOT EXISTS` block AND an additive migration step, then bump the version.
 - **Every Claude read command still supports `--no-index`**, falling back to `parser::parse_session` with `ResolvedFilter::matches` applied in memory. The indexed path is the multi-provider one; `--no-index` is a Claude-only escape hatch.
-- **Filtering is centralized in `crates/claudex/src/filter.rs`.** The CLI owns
-  clap parsing in `crates/claudex-cli/src/cli.rs`, then converts to
+- **Filtering is centralized in `crates/scriber/src/filter.rs`.** The CLI owns
+  clap parsing in `crates/scriber-cli/src/cli.rs`, then converts to
   `ResolvedFilter`. Reporting commands pass `&ResolvedFilter` to query methods,
   which append `sql_predicates(alias)`. Don't hand-roll provider/date
   predicates in a command.
@@ -308,11 +308,11 @@ claudex-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
 
 ### Adding a new subcommand
 
-1. Add a `Commands::Foo { … }` variant in `crates/claudex-cli/src/main.rs` and a dispatch arm.
-2. Create `crates/claudex-cli/src/commands/foo.rs` with `pub fn run(...) -> anyhow::Result<()>` and register it in `crates/claudex-cli/src/commands/mod.rs`.
+1. Add a `Commands::Foo { … }` variant in `crates/scriber-cli/src/main.rs` and a dispatch arm.
+2. Create `crates/scriber-cli/src/commands/foo.rs` with `pub fn run(...) -> anyhow::Result<()>` and register it in `crates/scriber-cli/src/commands/mod.rs`.
 3. If the command reads aggregated data, add a query method to `IndexStore` and an `--no-index` fallback that uses `parser::parse_session` over `SessionStore::all_session_files`.
 4. Support `--json` output for machine-readable results. For human output use `ui::table()`, `ui::header(...)`, `ui::right_align(...)`, and the `cell_*` / palette helpers — **never** call `comfy-table` or `owo-colors` directly from a command module.
-5. Add an end-to-end case to `crates/claudex-cli/tests/cli_tests.rs` covering both the indexed path and (if applicable) the `--no-index` fallback, plus JSON output shape.
+5. Add an end-to-end case to `crates/scriber-cli/tests/cli_tests.rs` covering both the indexed path and (if applicable) the `--no-index` fallback, plus JSON output shape.
 
 ## Conventions
 

@@ -2,10 +2,10 @@ import { defineConfig } from 'vitepress'
 import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
-  title: 'claudex',
+  title: 'scriber',
   description:
     'Query, search, and analyze Claude Code, OpenAI Codex, Pi, and OpenClaw sessions from the command line. A Rust CLI that indexes all four providers into one SQLite database and exposes reports as subcommands.',
-  base: '/claudex/',
+  base: '/scriber/',
 
   vite: {
     plugins: [tailwindcss()],
@@ -17,11 +17,11 @@ export default defineConfig({
   head: [
     [
       'link',
-      { rel: 'icon', href: '/claudex/favicon.svg', type: 'image/svg+xml' },
+      { rel: 'icon', href: '/scriber/favicon.svg', type: 'image/svg+xml' },
     ],
     ['meta', { name: 'theme-color', content: '#D97757' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:title', content: 'claudex' }],
+    ['meta', { property: 'og:title', content: 'scriber' }],
     [
       'meta',
       {
@@ -42,12 +42,12 @@ export default defineConfig({
   },
 
   sitemap: {
-    hostname: 'https://utensils.github.io/claudex/',
+    hostname: 'https://utensils.github.io/scriber/',
   },
 
   themeConfig: {
     logo: '/favicon.svg',
-    siteTitle: 'claudex',
+    siteTitle: 'scriber',
 
     nav: [
       { text: 'Guide', link: '/guide/' },
@@ -58,11 +58,11 @@ export default defineConfig({
         items: [
           {
             text: 'Changelog',
-            link: 'https://github.com/utensils/claudex/releases',
+            link: 'https://github.com/utensils/scriber/releases',
           },
           {
             text: 'crates.io',
-            link: 'https://crates.io/crates/claudex-cli',
+            link: 'https://crates.io/crates/scriber-cli',
           },
         ],
       },
@@ -73,14 +73,14 @@ export default defineConfig({
         {
           text: 'Getting Started',
           items: [
-            { text: 'What is claudex?', link: '/guide/' },
+            { text: 'What is scriber?', link: '/guide/' },
             { text: 'Installation', link: '/guide/installation' },
             { text: 'Quickstart', link: '/guide/quickstart' },
             { text: 'How it works', link: '/guide/architecture' },
           ],
         },
         {
-          text: 'Using claudex',
+          text: 'Using scriber',
           items: [
             { text: 'Providers & filtering', link: '/guide/providers' },
             { text: 'The index', link: '/guide/indexing' },
@@ -146,7 +146,7 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/utensils/claudex' },
+      { icon: 'github', link: 'https://github.com/utensils/scriber' },
     ],
 
     search: {
@@ -160,7 +160,7 @@ export default defineConfig({
     },
 
     editLink: {
-      pattern: 'https://github.com/utensils/claudex/edit/main/website/:path',
+      pattern: 'https://github.com/utensils/scriber/edit/main/website/:path',
       text: 'Edit this page on GitHub',
     },
 

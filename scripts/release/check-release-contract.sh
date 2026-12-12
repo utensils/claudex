@@ -10,24 +10,24 @@ if [ -z "$version" ]; then
   exit 1
 fi
 
-for manifest in crates/claudex/Cargo.toml crates/claudex-cli/Cargo.toml; do
+for manifest in crates/scriber/Cargo.toml crates/scriber-cli/Cargo.toml; do
   grep -qx 'version.workspace = true' "$manifest" || {
     echo "error: $manifest must inherit the workspace version" >&2
     exit 1
   }
 done
 
-grep -q 'name = "claudex-cli"' release-plz.toml
+grep -q 'name = "scriber-cli"' release-plz.toml
 grep -q 'pr_name = "chore: release v{{ version }}"' release-plz.toml
-grep -q '^## Claudex v{{ release.next_version }}$' release-plz.toml
+grep -q '^## Scriber v{{ release.next_version }}$' release-plz.toml
 grep -q 'changelog_path = "./CHANGELOG.md"' release-plz.toml
-grep -q 'changelog_include = \["claudex"\]' release-plz.toml
+grep -q 'changelog_include = \["scriber"\]' release-plz.toml
 grep -q 'git_tag_name = "v{{ version }}"' release-plz.toml
 grep -q '{ message = "\^\.\*\\\\(release\\\\)", skip = true }' release-plz.toml
 
-dependency_version=$(sed -n 's/^claudex = .*version = "\([^"]*\)".*/\1/p' crates/claudex-cli/Cargo.toml)
+dependency_version=$(sed -n 's/^scriber = .*version = "\([^"]*\)".*/\1/p' crates/scriber-cli/Cargo.toml)
 if [ "$dependency_version" != "$version" ]; then
-  echo "error: claudex-cli dependency version $dependency_version does not match $version" >&2
+  echo "error: scriber-cli dependency version $dependency_version does not match $version" >&2
   exit 1
 fi
 
@@ -36,15 +36,15 @@ if [ -e release-please-config.json ] || [ -e .release-please-manifest.json ]; th
   exit 1
 fi
 
-if [ -e crates/claudex/CHANGELOG.md ] || [ -e crates/claudex-cli/CHANGELOG.md ]; then
+if [ -e crates/scriber/CHANGELOG.md ] || [ -e crates/scriber-cli/CHANGELOG.md ]; then
   echo "error: package-local changelogs must not fragment the product history" >&2
   exit 1
 fi
 
 marked_files=(
   README.md
-  crates/claudex/README.md
-  crates/claudex-cli/README.md
+  crates/scriber/README.md
+  crates/scriber-cli/README.md
   website/.vitepress/config.ts
   website/reference/library.md
 )

@@ -6,7 +6,7 @@ GitHub Copilot (CLI and VS Code), Pi, and OpenClaw.
 ## Usage
 
 ```bash
-claudex export <selector> [--format markdown|json]
+scriber export <selector> [--format markdown|json]
                            [-o/--output <path>]
                            [-p/--project <substr>]
 ```
@@ -24,19 +24,19 @@ claudex export <selector> [--format markdown|json]
 
 ```bash
 # List recent sessions to find a prefix
-claudex sessions --limit 5
+scriber sessions --limit 5
 
 # Export as Markdown to stdout
-claudex export e1a2f4
+scriber export e1a2f4
 
 # Save to a file
-claudex export e1a2f4 --output session.md
+scriber export e1a2f4 --output session.md
 
 # JSON instead
-claudex export e1a2f4 --format json --output session.json
+scriber export e1a2f4 --format json --output session.json
 
 # Ambiguous prefix? Add --project
-claudex export ab --project claudex
+scriber export ab --project scriber
 ```
 
 ## Markdown output
@@ -137,11 +137,11 @@ Useful jq:
 
 ```bash
 # Count messages by role
-claudex export <sid> --format json \
+scriber export <sid> --format json \
   | jq '[.normalized_messages[].role] | group_by(.) | map({role: .[0], count: length})'
 
 # Extract only the text content
-claudex export <sid> --format json \
+scriber export <sid> --format json \
   | jq -r '.normalized_messages[] | select(.role == "assistant") | .text'
 ```
 
@@ -149,7 +149,7 @@ claudex export <sid> --format json \
 
 - **Selector precedence.** Session-ID prefix wins when it matches one or more
   sessions, even when `--project` is set. If the selector looks like a Claude
-  session-ID prefix and matches nothing, claudex does not fall back to
+  session-ID prefix and matches nothing, scriber does not fall back to
   project-name matching.
 - **No `--json` flag.** Use `--format json` — it's the format of the export,
   not a summary layer.

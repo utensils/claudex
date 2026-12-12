@@ -1,15 +1,15 @@
 # Color & terminal
 
-claudex uses color for scannability — project names, costs, counts, and
+scriber uses color for scannability — project names, costs, counts, and
 timestamps each have a distinct color so a report reads at a glance. The
-palette is defined in `crates/claudex-cli/src/ui.rs`; commands never reach for colors directly.
+palette is defined in `crates/scriber-cli/src/ui.rs`; commands never reach for colors directly.
 
 ## Controlling color
 
 ```bash
-claudex cost --color auto     # default — color iff stdout is a TTY
-claudex cost --color always   # force color on, even through pipes
-claudex cost --color never    # no ANSI codes ever
+scriber cost --color auto     # default — color iff stdout is a TTY
+scriber cost --color always   # force color on, even through pipes
+scriber cost --color never    # no ANSI codes ever
 ```
 
 The flag is global — put it anywhere on the command line.
@@ -21,19 +21,19 @@ color automatically when `--color` is at its default `auto`.
 
 `Auto` checks whether stdout is a terminal _and_ whether `NO_COLOR` is set.
 When you pipe into `less` or `jq`, ANSI escape codes would show up as garbage;
-claudex detects that and drops them.
+scriber detects that and drops them.
 
 ## Forcing color through a pipe
 
 `less -R` preserves ANSI codes. Combine with `--color always`:
 
 ```bash
-claudex sessions --color always | less -R
+scriber sessions --color always | less -R
 ```
 
 ## clap help also honors `--color`
 
-claudex peeks at argv before clap parses, so `claudex --help --color never`
+scriber peeks at argv before clap parses, so `scriber --help --color never`
 produces plain help text. Handy when piping help into a file for docs.
 
 ## Palette roles
@@ -60,7 +60,7 @@ If your terminal lies about its width (common with certain multiplexers), set
 `COLUMNS` manually:
 
 ```bash
-COLUMNS=180 claudex cost
+COLUMNS=180 scriber cost
 ```
 
 ## Spinners

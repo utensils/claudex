@@ -5,7 +5,7 @@ Full-text search across every user and assistant message in every session.
 ## Usage
 
 ```bash
-claudex search <query> [-p/--project <substr>]
+scriber search <query> [-p/--project <substr>]
                         [-l/--limit <n>] [--json]
                         [--case-sensitive]
                         [--role user|assistant]
@@ -40,16 +40,16 @@ report shares: `--provider`, `--model`, `--since`, `--until`, and
 
 ```bash
 # Where did I first talk about schema migrations?
-claudex search "schema migration" --limit 1
+scriber search "schema migration" --limit 1
 
 # All hits in one project
-claudex search serde --project claudex --limit 50
+scriber search serde --project scriber --limit 50
 
 # Case-sensitive (slower)
-claudex search CamelCaseThing --case-sensitive
+scriber search CamelCaseThing --case-sensitive
 
 # Assistant hits in sessions that ran Bash, with nearby context
-claudex search migration --role assistant --tool Bash --context 1
+scriber search migration --role assistant --tool Bash --context 1
 ```
 
 ## How it works
@@ -85,7 +85,7 @@ keeps output scannable.
 ```json
 [
   {
-    "project": "/Users/you/projects/claudex",
+    "project": "/Users/you/projects/scriber",
     "session_id": "0272bcdb-aea1-4d8c-b80c-809b07154b8a",
     "message_timestamp": "2026-04-19T02:50:53.545+00:00",
     "message_type": "assistant",
@@ -108,4 +108,4 @@ keeps output scannable.
 - **Stemming.** `migrat` matches `migration`, `migrated`, `migrates`. The
   porter stemmer is aggressive — you may get hits that look like near-misses.
 - **Freshness.** Search always calls `ensure_fresh` first, so hits reflect
-  state from at most 5 minutes ago. Run `claudex index` to force a sync.
+  state from at most 5 minutes ago. Run `scriber index` to force a sync.
