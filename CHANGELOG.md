@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases are managed by [release-plz](https://release-plz.dev/),
 which prepends each new version below from the Conventional Commits landed on `main`.
 
+## [0.17.0](https://github.com/utensils/scriber/compare/v0.16.1...v0.17.0) - 2026-12-11
+
+### Added
+
+- **Breaking:** rename `claudex` to `scriber` (`scriber` library crate, `scriber-cli` binary crate, `~/.scriber` state dir) with automatic `~/.claudex` → `~/.scriber` migration, symlink bridge, and self-migrating `claudex` compatibility tarballs ([#110](https://github.com/utensils/scriber/pull/110))
+- *(providers)* add 10 Tier-A coding-agent harnesses — **21 providers total**: Antigravity, Cursor, Goose, Zed, Kilo Code, Factory Droid, Kiro, Mistral Vibe, Crush, and OpenHands ([#110](https://github.com/utensils/scriber/pull/110))
+- *(cli)* streamline CLI to bare 7-day executive dashboard + 8 core commands (`projects`, `sessions`, `show`, `search`, `cost`, `stats`, `export`, `sync`) + 5 system commands (`mcp`, `watch`, `skills`, `completions`, `update`) ([#110](https://github.com/utensils/scriber/pull/110))
+- *(cli)* add canonical git-first worktree rollups (`scriber projects --worktrees`), `~` home-path shortening in human tables, outlier-resistant median turn duration (`p50`) in `scriber stats`, and cross-harness tool/stop-reason normalization (`scriber stats [--tools] --canonical`) ([#110](https://github.com/utensils/scriber/pull/110))
+- *(mcp)* add built-in read-only stdio JSON-RPC 2.0 MCP server (`scriber mcp`) exposing 6 token-budgeted tools for coding agents ([#110](https://github.com/utensils/scriber/pull/110))
+- *(index)* add read-only multi-machine index merging (`scriber sync --merge <other-index.db>`, `IndexStore::merge_from`, `Scriber::merge_index`) supporting v9+ and legacy v5–v8 databases ([#110](https://github.com/utensils/scriber/pull/110))
+- *(config)* add custom model pricing overrides (`pricing_overrides` in `config.json` & `ScriberConfig`) with automatic in-place repricing and monthly budget threshold alerts/hooks in `scriber watch` (`--check-alerts`, `--alert-cmd`, `--notify`) ([#110](https://github.com/utensils/scriber/pull/110))
+- *(lib)* add keyset-paginated `SessionIter` / `SearchIter` streaming iterators and JSON contract stability tests ([#110](https://github.com/utensils/scriber/pull/110))
+- *(skills)* expand `scriber skills` to 11 agent harness targets + `all`, wire new Scriber logo into README and VitePress docs ([#110](https://github.com/utensils/scriber/pull/110))
+
+### Performance
+
+- *(engine)* migrate to Schema v10 with zstd-compressed `messages.content_zstd`, contentless FTS5 + `AFTER DELETE` trigger, covering indexes, fast read-only `IndexStore::open_at`, bounded parallel wave ingestion, and query predicate pushdown (~40% smaller SQLite DB, 1.3×–2.6× faster warm queries, ~16% smaller release binary) ([#110](https://github.com/utensils/scriber/pull/110))
+
 ## [0.16.1](https://github.com/utensils/claudex/compare/v0.16.0...v0.16.1) - 2026-11-19
 
 ### Fixed

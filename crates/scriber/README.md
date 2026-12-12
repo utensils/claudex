@@ -8,7 +8,7 @@ The crate reads Claude Code, OpenAI Codex, Antigravity, Cursor, GitHub Copilot (
 
 ```toml
 [dependencies]
-scriber = "0.16.1" # x-release-plz-version
+scriber = "0.17.0" # x-release-plz-version
 ```
 
 ## Example
