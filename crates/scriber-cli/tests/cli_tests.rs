@@ -3841,3 +3841,115 @@ fn config_pricing_overrides_price_custom_models_via_cli() {
     let cost = row["cost_usd"].as_f64().unwrap();
     assert!((cost - 0.40).abs() < 1e-6, "expected $0.40, got {cost}");
 }
+
+#[test]
+fn concurrent_cli_commands_sync_cleanly_without_unique_constraint_failure() {
+    use std::process::Stdio;
+
+    let home = fixture_home();
+    let projects = home.path().join(".claude").join("projects");
+    for i in 0..12 {
+        let sid = format!("sess-parallel-{i:02}");
+        let u = format!(
+            r#"{{"type":"user","sessionId":"{sid}","timestamp":"2026-12-04T10:{i:02}:00Z","message":{{"content":"parallel query {i}"}}}}"#
+        );
+        let a = format!(
+            r#"{{"type":"assistant","sessionId":"{sid}","timestamp":"2026-12-04T10:{i:02}:05Z","message":{{"model":"claude-sonnet-4-6","content":[{{"type":"text","text":"parallel reply {i}"}}],"usage":{{"input_tokens":200,"output_tokens":40}}}}}}"#
+        );
+        write_session(&projects, "-Users-test-Projects-parallel", &sid, &[&u, &a]);
+    }
+
+    let invocations: &[&[&str]] = &[
+        &["stats", "--json"],
+        &["cost", "--json"],
+        &["projects", "--json"],
+        &["sessions", "--json"],
+        &["stats", "--turns", "--json"],
+        &["sync", "--json"],
+    ];
+
+    let children: Vec<_> = invocations
+        .iter()
+        .map(|args| {
+            let child = Command::new(BIN)
+                .args(*args)
+                .env("HOME", home.path())
+                .env("USERPROFILE", home.path())
+                .env_remove("SCRIBER_DIR")
+                .env_remove("CLAUDEX_DIR")
+                .env("NO_COLOR", "1")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn scriber");
+            (*args, child)
+        })
+        .collect();
+
+    for (args, child) in children {
+        let out = child.wait_with_output().expect("wait for scriber");
+        assert!(
+            out.status.success(),
+            "parallel command `scriber {}` failed: {}",
+            args.join(" "),
+            stderr_of(&out)
+        );
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+            panic!(
+                "parallel command `scriber {}` produced invalid JSON ({e}): {}",
+                args.join(" "),
+                stdout_of(&out)
+            )
+        });
+        // Verify each concurrent command actually observed the synced dataset
+        // (12 parallel sessions + fixture_home sessions), not an empty DB.
+        match args {
+            ["stats", "--json"] => {
+                assert!(
+                    json["total_sessions"].as_u64().unwrap_or(0) >= 12,
+                    "stats saw incomplete index: {json}"
+                );
+            }
+            ["projects", "--json"] => {
+                let arr = json.as_array().expect("projects array");
+                assert!(
+                    arr.iter().any(|p| {
+                        p["project"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("parallel"))
+                            && p["session_count"].as_u64() == Some(12)
+                    }),
+                    "projects missing synced parallel project: {json}"
+                );
+            }
+            ["sessions", "--json"] => {
+                let arr = json.as_array().expect("sessions array");
+                assert!(
+                    arr.len() >= 12,
+                    "sessions saw incomplete index: len={}",
+                    arr.len()
+                );
+            }
+            ["cost", "--json"] => {
+                let arr = json.as_array().expect("cost array");
+                assert!(
+                    arr.iter().any(|p| {
+                        p["project"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("parallel"))
+                            && p["sessions"].as_u64() == Some(12)
+                            && p["cost_usd"].as_f64().unwrap_or(0.0) > 0.0
+                    }),
+                    "cost missing synced parallel project: {json}"
+                );
+            }
+            ["stats", "--turns", "--json"] => {
+                assert!(json.is_array(), "turns output must be a JSON array");
+            }
+            ["sync", "--json"] => {
+                assert!(json.is_object(), "sync output must be a JSON object");
+            }
+            _ => {}
+        }
+    }
+}

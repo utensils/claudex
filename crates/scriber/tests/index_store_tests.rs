@@ -1318,3 +1318,129 @@ fn copilot_vscode_token_less_sessions_keep_model_rows() {
     assert_eq!(sessions[0].provider, "copilot-vscode");
     assert_eq!(sessions[0].project_name, "/Users/me/proj");
 }
+
+#[test]
+fn concurrent_ensure_fresh_and_sync_now_never_hit_unique_constraint() {
+    use std::sync::{Arc, Barrier};
+
+    let tmp = TempDir::new().unwrap();
+    let projects = tmp.path().join("projects");
+    for i in 0..20 {
+        let sid = format!("sess-race-{i:02}");
+        let u = format!(
+            r#"{{"type":"user","sessionId":"{sid}","timestamp":"2026-04-10T10:{i:02}:00Z","message":{{"content":"hello {i}"}}}}"#
+        );
+        let a = format!(
+            r#"{{"type":"assistant","sessionId":"{sid}","timestamp":"2026-04-10T10:{i:02}:05Z","message":{{"model":"claude-sonnet-4-6","usage":{{"input_tokens":100,"output_tokens":20}},"content":[{{"type":"text","text":"reply {i}"}}]}}}}"#
+        );
+        write_session(&projects, "-Users-test-Projects-race", &sid, &[&u, &a]);
+    }
+
+    let db_path = tmp.path().join("index.db");
+    let workers = 8;
+    let barrier = Arc::new(Barrier::new(workers));
+    let mut handles = Vec::with_capacity(workers);
+
+    for _ in 0..workers {
+        let db = db_path.clone();
+        let proj = projects.clone();
+        let bar = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let providers = claude_providers(proj);
+            bar.wait();
+            let mut idx = IndexStore::open_at(&db)?;
+            idx.ensure_fresh(&providers)?;
+            let sessions = idx.query_sessions(None, None, &all(), 100)?;
+            Ok::<usize, anyhow::Error>(sessions.len())
+        }));
+    }
+
+    for h in handles {
+        let count = h
+            .join()
+            .expect("worker panicked")
+            .expect("ensure_fresh failed");
+        assert_eq!(count, 20);
+    }
+
+    // Add 10 new sessions and run concurrent forced `sync_now` calls so all
+    // threads attempt to write the exact same new `file_path` rows at once.
+    for i in 20..30 {
+        let sid = format!("sess-race-{i:02}");
+        let u = format!(
+            r#"{{"type":"user","sessionId":"{sid}","timestamp":"2026-04-11T10:{i:02}:00Z","message":{{"content":"hello {i}"}}}}"#
+        );
+        let a = format!(
+            r#"{{"type":"assistant","sessionId":"{sid}","timestamp":"2026-04-11T10:{i:02}:05Z","message":{{"model":"claude-sonnet-4-6","usage":{{"input_tokens":100,"output_tokens":20}},"content":[{{"type":"text","text":"reply {i}"}}]}}}}"#
+        );
+        write_session(&projects, "-Users-test-Projects-race", &sid, &[&u, &a]);
+    }
+
+    let barrier2 = Arc::new(Barrier::new(workers));
+    let mut handles2 = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let db = db_path.clone();
+        let proj = projects.clone();
+        let bar = Arc::clone(&barrier2);
+        handles2.push(std::thread::spawn(move || {
+            let providers = claude_providers(proj);
+            let mut idx = IndexStore::open_at(&db)?;
+            bar.wait();
+            idx.sync_now(&providers)?;
+            let sessions = idx.query_sessions(None, None, &all(), 100)?;
+            Ok::<usize, anyhow::Error>(sessions.len())
+        }));
+    }
+
+    for h in handles2 {
+        let count = h.join().expect("worker panicked").expect("sync_now failed");
+        assert_eq!(count, 30);
+    }
+}
+
+#[test]
+fn concurrent_open_at_upgrades_delete_mode_db_to_wal_without_busy() {
+    use std::sync::{Arc, Barrier};
+
+    let tmp = TempDir::new().unwrap();
+    let db_path = tmp.path().join("legacy-delete.db");
+    // Create a pre-existing non-WAL (DELETE journal_mode) database to exercise
+    // the lock-guarded WAL transition path under heavy contention.
+    {
+        let conn = rusqlite::Connection::open(&db_path).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode=DELETE;
+             CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             INSERT INTO meta VALUES ('schema_version', '4');",
+        )
+        .unwrap();
+    }
+
+    let workers = 8;
+    let barrier = Arc::new(Barrier::new(workers));
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let db = db_path.clone();
+        let bar = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            bar.wait();
+            let idx = IndexStore::open_at(&db)?;
+            idx.meta_set_value("concurrent_key", "ok")?;
+            let val = idx.meta_get_value("concurrent_key");
+            assert_eq!(val.as_deref(), Some("ok"));
+            Ok::<(), anyhow::Error>(())
+        }));
+    }
+
+    for h in handles {
+        h.join()
+            .expect("worker panicked")
+            .expect("concurrent open_at on DELETE-mode DB failed");
+    }
+
+    let conn = rusqlite::Connection::open(&db_path).unwrap();
+    let mode: String = conn
+        .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode.to_ascii_lowercase(), "wal");
+}
