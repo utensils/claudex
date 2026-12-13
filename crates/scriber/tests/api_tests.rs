@@ -342,6 +342,219 @@ fn api_report_methods_return_typed_results() {
 }
 
 #[test]
+fn concurrent_library_readers_and_writers_remain_consistent() {
+    use scriber::config::SourceConfig;
+    use scriber::index::IndexStore;
+    use std::sync::{
+        Arc, Barrier,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let _guard = env_lock().lock().unwrap();
+    let tmp = TempDir::new().unwrap();
+    let claude_root = tmp.path().join("claude-projects");
+    let state_dir = tmp.path().join("state");
+    fs::create_dir_all(&claude_root).unwrap();
+    fs::create_dir_all(&state_dir).unwrap();
+
+    let old_home = std::env::var_os("HOME");
+    let old_state = std::env::var_os("SCRIBER_DIR");
+    unsafe {
+        std::env::set_var("HOME", tmp.path());
+        std::env::set_var("SCRIBER_DIR", &state_dir);
+    }
+
+    let write_claude_session = |root: &std::path::Path, idx: usize, extra_turn: bool| {
+        let dir = root.join("-Users-test-Projects-concurrent-lib");
+        fs::create_dir_all(&dir).unwrap();
+        let sid = format!("lib-sess-{idx:02}");
+        let mut lines = vec![
+            format!(
+                r#"{{"type":"user","sessionId":"{sid}","timestamp":"2026-04-12T10:{idx:02}:00Z","message":{{"content":"concurrent library prompt {idx}"}}}}"#
+            ),
+            format!(
+                r#"{{"type":"assistant","sessionId":"{sid}","timestamp":"2026-04-12T10:{idx:02}:04Z","message":{{"model":"claude-sonnet-4-6","usage":{{"input_tokens":150,"output_tokens":30}},"content":[{{"type":"text","text":"concurrent library reply {idx}"}}]}}}}"#
+            ),
+            format!(
+                r#"{{"type":"system","subtype":"turn_duration","durationMs":4000,"timestamp":"2026-04-12T10:{idx:02}:04Z","sessionId":"{sid}"}}"#
+            ),
+        ];
+        if extra_turn {
+            lines.push(format!(
+                r#"{{"type":"assistant","sessionId":"{sid}","timestamp":"2026-04-12T10:{idx:02}:09Z","message":{{"model":"claude-sonnet-4-6","usage":{{"input_tokens":50,"output_tokens":10}},"content":[{{"type":"text","text":"follow-up reply {idx}"}}]}}}}"#
+            ));
+            lines.push(format!(
+                r#"{{"type":"system","subtype":"turn_duration","durationMs":5000,"timestamp":"2026-04-12T10:{idx:02}:09Z","sessionId":"{sid}"}}"#
+            ));
+        }
+        fs::write(dir.join(format!("{sid}.jsonl")), lines.join("\n") + "\n").unwrap();
+    };
+
+    for i in 0..10 {
+        write_claude_session(&claude_root, i, false);
+    }
+
+    let make_sources = |root: &std::path::Path| {
+        let mut sources = SourceConfig::default();
+        sources
+            .add_directory(&format!("claude={}", root.display()))
+            .unwrap();
+        sources
+    };
+    let make_cfg = |state: &std::path::Path| ScriberConfig {
+        state_dir: Some(state.to_path_buf()),
+        providers: vec![Provider::Claude],
+        ..Default::default()
+    };
+
+    let test_result = (|| -> Result<(), anyhow::Error> {
+        // 2 writers + 4 high-level Scriber readers + 1 direct IndexStore reader.
+        let total_threads = 7;
+        let barrier = Arc::new(Barrier::new(total_threads));
+        let writers_done = Arc::new(AtomicBool::new(false));
+        let mut handles = Vec::with_capacity(total_threads);
+
+        // Writer 1: adds sessions 10..20 and updates 0..5 while forcing sync_now().
+        {
+            let root = claude_root.clone();
+            let state = state_dir.clone();
+            let bar = Arc::clone(&barrier);
+            let done = Arc::clone(&writers_done);
+            handles.push(std::thread::spawn(move || {
+                let sources = make_sources(&root);
+                bar.wait();
+                let mut client = Scriber::with_sources(make_cfg(&state), &sources)?;
+                client.sync_now()?;
+                for i in 10..20 {
+                    write_claude_session(&root, i, false);
+                    if i % 3 == 0 {
+                        client.sync_now()?;
+                    }
+                }
+                for i in 0..5 {
+                    write_claude_session(&root, i, true);
+                }
+                client.sync_now()?;
+                done.store(true, Ordering::Release);
+                Ok::<(), anyhow::Error>(())
+            }));
+        }
+
+        // Writer 2: concurrently calls ensure_fresh() and sync_now() on the same DB.
+        {
+            let root = claude_root.clone();
+            let state = state_dir.clone();
+            let bar = Arc::clone(&barrier);
+            let done = Arc::clone(&writers_done);
+            handles.push(std::thread::spawn(move || {
+                let sources = make_sources(&root);
+                bar.wait();
+                let mut client = Scriber::with_sources(make_cfg(&state), &sources)?;
+                for _ in 0..6 {
+                    client.ensure_fresh()?;
+                    client.sync_now()?;
+                    if done.load(Ordering::Acquire) {
+                        break;
+                    }
+                }
+                Ok::<(), anyhow::Error>(())
+            }));
+        }
+
+        // 4 high-level Scriber reader threads hitting all query paths concurrently.
+        for reader_idx in 0..4 {
+            let root = claude_root.clone();
+            let state = state_dir.clone();
+            let bar = Arc::clone(&barrier);
+            let done = Arc::clone(&writers_done);
+            handles.push(std::thread::spawn(move || {
+                let sources = make_sources(&root);
+                bar.wait();
+                let mut client = Scriber::with_sources(make_cfg(&state), &sources)?;
+                let mut iters = 0usize;
+                while iters < 10 || !done.load(Ordering::Acquire) {
+                    let summary = client.summary(Filter::default())?;
+                    assert!(summary.total_sessions >= 10);
+                    let sessions = client.sessions(None, None, Filter::default(), 100)?;
+                    assert!(sessions.len() >= 10);
+                    let projects = client.projects(None, Filter::default(), 10)?;
+                    assert!(!projects.is_empty());
+                    let turns = client.turns(None, Filter::default(), 10)?;
+                    assert!(!turns.is_empty());
+                    assert!(turns[0].max_duration_ms <= 5_000);
+                    let hits = client.search("concurrent", Filter::default(), 20)?;
+                    assert!(!hits.is_empty());
+                    if reader_idx % 2 == 0 {
+                        let streamed: Vec<_> = client
+                            .sessions_iter(None, None, Filter::default(), Some(50))?
+                            .collect::<Result<Vec<_>, _>>()?;
+                        assert!(streamed.len() >= 10);
+                    } else {
+                        let costs = client.costs_by_project(None, Filter::default(), 10)?;
+                        assert!(!costs.is_empty());
+                    }
+                    iters += 1;
+                    if iters >= 40 {
+                        break;
+                    }
+                }
+                Ok::<(), anyhow::Error>(())
+            }));
+        }
+
+        // Direct read-only IndexStore reader querying WAL snapshots while writers commit.
+        {
+            let state = state_dir.clone();
+            let bar = Arc::clone(&barrier);
+            let done = Arc::clone(&writers_done);
+            handles.push(std::thread::spawn(move || {
+                bar.wait();
+                let idx = IndexStore::open_at(&state.join("index.db"))?;
+                let mut iters = 0usize;
+                while iters < 10 || !done.load(Ordering::Acquire) {
+                    let _ = idx.query_summary(&Default::default())?;
+                    let _ = idx.query_turn_stats(None, &Default::default(), 10)?;
+                    iters += 1;
+                    if iters >= 40 {
+                        break;
+                    }
+                }
+                Ok::<(), anyhow::Error>(())
+            }));
+        }
+
+        for h in handles {
+            h.join().expect("concurrent library worker panicked")?;
+        }
+
+        // Final consistency check after all writers settle.
+        let sources = make_sources(&claude_root);
+        let mut verifier = Scriber::with_sources(make_cfg(&state_dir), &sources)?;
+        verifier.sync_now()?;
+        let summary = verifier.summary(Filter::default())?;
+        assert_eq!(summary.total_sessions, 20);
+        let turns = verifier.turns(None, Filter::default(), 10)?;
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0].turn_count, 25); // 20 base turns + 5 updated follow-up turns
+        assert_eq!(turns[0].max_duration_ms, 5_000);
+        Ok(())
+    })();
+
+    unsafe {
+        match old_home {
+            Some(value) => std::env::set_var("HOME", value),
+            None => std::env::remove_var("HOME"),
+        }
+        match old_state {
+            Some(value) => std::env::set_var("SCRIBER_DIR", value),
+            None => std::env::remove_var("SCRIBER_DIR"),
+        }
+    }
+
+    test_result.unwrap();
+}
+
+#[test]
 fn library_crate_omits_cli_only_dependencies() {
     let manifest =
         fs::read_to_string(format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR"))).unwrap();

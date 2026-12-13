@@ -1,12 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::BufRead;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{Datelike, Duration, Local};
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde::Serialize;
 
 use crate::filter::ResolvedFilter;
@@ -68,6 +68,25 @@ const CODEX_TOKEN_USAGE_REVISION: i64 = 2;
 /// are lossy (`-` can mean a slash or a literal hyphen), so current parsing
 /// prefers the authoritative `cwd` embedded in each transcript.
 const CLAUDE_PROJECT_PATH_REVISION: i64 = 6;
+
+/// Revision for Cursor turn-duration derivation. Earlier builds subtracted
+/// `performance.now()` (`clientStartTime`) from epoch milliseconds
+/// (`clientEndTime`), producing ~55-year turn durations. A bump reparses
+/// on-disk Cursor sessions in place and removes epoch-corrupted turn durations
+/// from retained-only Cursor sessions.
+const CURSOR_TURN_DURATION_REVISION: i64 = 1;
+
+/// Minimum Unix epoch timestamp in milliseconds (2001-09-09T01:46:40Z).
+/// Any `turn_durations.duration_ms` at or above this value (~31.7 years) is an
+/// epoch-minus-monotonic corruption artifact.
+const CORRUPT_EPOCH_DURATION_THRESHOLD_MS: i64 = 1_000_000_000_000;
+
+/// One-time open-time cleanup revision that strips epoch-corrupted Cursor turn
+/// durations even on machines where Cursor is no longer installed (and so its
+/// provider sync never runs). Kept separate from `CURSOR_TURN_DURATION_REVISION`
+/// so machines *with* Cursor still reparse on-disk composers and recover accurate
+/// durations.
+const CURSOR_CORRUPT_TURN_CLEANUP_REVISION: i64 = 1;
 
 /// Rank copies of the same Codex rollout, never its independently billed forks.
 /// Parent IDs express ancestry, not billing identity.
@@ -491,6 +510,21 @@ fn is_shell_tool(name: &str) -> bool {
 
 pub struct IndexStore {
     conn: Connection,
+    db_path: PathBuf,
+}
+
+/// Exclusive advisory file lock guard for mutating index operations
+/// (schema initialization/migration, sync, rebuild, prune, merge, vacuum).
+/// Prevents concurrent `scriber` processes from reading stale `sessions`
+/// snapshots and colliding on `UNIQUE(file_path)` or duplicating parse work.
+struct IndexLockGuard {
+    file: std::fs::File,
+}
+
+impl Drop for IndexLockGuard {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 // --- Public result types ---
@@ -918,29 +952,80 @@ impl IndexStore {
     /// Open (or create) an index at an explicit path. Used by integration
     /// tests so they don't have to mutate `$HOME`.
     pub fn open_at(db_path: &Path) -> Result<Self> {
-        if let Some(parent) = db_path.parent() {
+        if let Some(parent) = db_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
             std::fs::create_dir_all(parent)?;
         }
+
+        // If the DB file doesn't exist yet (or is empty), serialize cold-start
+        // initialization BEFORE opening SQLite so concurrent processes don't
+        // deadlock upgrading SHARED → EXCLUSIVE during `PRAGMA journal_mode=WAL`.
+        let needs_init_lock = db_path != Path::new(":memory:")
+            && !db_path.as_os_str().is_empty()
+            && std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0) == 0;
+        let init_lock = if needs_init_lock {
+            Self::acquire_write_lock_at(db_path)?
+        } else {
+            None
+        };
+
         let conn = Connection::open(db_path)?;
+        // Apply connection-local pragmas first (with busy_timeout=30000) so no
+        // write lock is taken during warm opens.
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL;
+            "PRAGMA busy_timeout=30000;
              PRAGMA synchronous=NORMAL;
              PRAGMA foreign_keys=ON;
-             PRAGMA busy_timeout=30000;
              PRAGMA temp_store=MEMORY;
              PRAGMA cache_size=-32000;
              PRAGMA mmap_size=268435456;
              PRAGMA journal_size_limit=67108864;",
         )?;
-        let store = Self { conn };
-        store.create_schema()?;
+        let store = Self {
+            conn,
+            db_path: db_path.to_path_buf(),
+        };
+        store.ensure_wal_and_schema(init_lock)?;
         Ok(store)
     }
 
-    fn create_schema(&self) -> Result<()> {
-        // Fast read-only check: if the DB is already at the latest schema,
-        // pricing, codex identity/fork, and project normalization revisions,
-        // return immediately with ZERO write locks and ZERO DDL.
+    fn acquire_write_lock_at(db_path: &Path) -> Result<Option<IndexLockGuard>> {
+        if db_path == Path::new(":memory:") || db_path.as_os_str().is_empty() {
+            return Ok(None);
+        }
+        let mut lock_os = db_path.as_os_str().to_os_string();
+        lock_os.push(".lock");
+        let lock_path = PathBuf::from(lock_os);
+        if let Some(parent) = lock_path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .with_context(|| format!("opening index lock {}", lock_path.display()))?;
+        file.lock()
+            .with_context(|| format!("locking index lock {}", lock_path.display()))?;
+        Ok(Some(IndexLockGuard { file }))
+    }
+
+    fn acquire_write_lock(&self) -> Result<Option<IndexLockGuard>> {
+        Self::acquire_write_lock_at(&self.db_path)
+    }
+
+    fn is_wal_mode(&self) -> bool {
+        self.conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get::<_, String>(0))
+            .map(|mode| mode.eq_ignore_ascii_case("wal"))
+            .unwrap_or(false)
+    }
+
+    fn schema_is_current(&self) -> bool {
         let stored_version: Option<i64> = self
             .conn
             .query_row(
@@ -951,7 +1036,7 @@ impl IndexStore {
             .ok()
             .and_then(|s| s.parse().ok());
 
-        if stored_version == Some(SCHEMA_VERSION)
+        stored_version == Some(SCHEMA_VERSION)
             && self
                 .meta_get("pricing_revision")
                 .and_then(|s| s.parse::<i64>().ok())
@@ -967,10 +1052,28 @@ impl IndexStore {
                 .unwrap_or(0)
                 >= PROJECT_NORMALIZATION_REVISION
             && self.meta_get("claudex_path_migration").as_deref() == Some("1")
-        {
+            && self
+                .meta_get("cursor_corrupt_turn_cleanup_revision")
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0)
+                >= CURSOR_CORRUPT_TURN_CLEANUP_REVISION
+    }
+
+    fn ensure_wal_and_schema(&self, held_lock: Option<IndexLockGuard>) -> Result<()> {
+        // Fast read-only check: if the DB is already in WAL mode and at the
+        // latest schema, pricing, codex identity/fork, and project normalization
+        // revisions, return immediately with ZERO write locks and ZERO DDL.
+        if self.is_wal_mode() && self.schema_is_current() {
             return Ok(());
         }
 
+        // Serialize WAL transition, schema creation, and one-time migrations
+        // across concurrent processes, reusing `held_lock` if cold-start open
+        // already acquired it.
+        let _lock = match held_lock {
+            Some(guard) => Some(guard),
+            None => self.acquire_write_lock()?,
+        };
         // Detect pre-existing databases even if `meta('schema_version')` was deleted.
         let has_existing_sessions_table: bool = self
             .conn
@@ -980,11 +1083,27 @@ impl IndexStore {
                 |r| r.get(0),
             )
             .unwrap_or(false);
-
-        // Fresh DB: enable incremental auto-vacuum before creating tables.
-        if stored_version.is_none() && !has_existing_sessions_table {
+        // Fresh DB: enable incremental auto-vacuum before switching journal_mode
+        // or creating tables (SQLite only applies auto_vacuum before page 1 is written).
+        if !has_existing_sessions_table {
             let _ = self.conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;");
         }
+        if !self.is_wal_mode() {
+            self.conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+        }
+        if self.schema_is_current() {
+            return Ok(());
+        }
+
+        let stored_version: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'schema_version'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .ok()
+            .and_then(|s| s.parse().ok());
 
         // The index is retentive: archived or deleted sessions cannot be
         // rebuilt from source, so schema bumps always migrate non-destructively.
@@ -1158,6 +1277,7 @@ impl IndexStore {
         self.ensure_codex_fork_models_fresh()?;
         self.maybe_normalize_projects()?;
         self.migrate_legacy_claudex_paths()?;
+        self.maybe_cleanup_corrupt_cursor_turns()?;
 
         // After migrating legacy v8 FTS content into compressed `messages`,
         // reclaim the ~1 GB of freed pages once so the DB shrinks immediately.
@@ -1170,11 +1290,37 @@ impl IndexStore {
         Ok(())
     }
 
+    fn maybe_cleanup_corrupt_cursor_turns(&self) -> Result<()> {
+        let stored = self
+            .meta_get("cursor_corrupt_turn_cleanup_revision")
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        if stored >= CURSOR_CORRUPT_TURN_CLEANUP_REVISION {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM turn_durations
+             WHERE (duration_ms >= ? OR duration_ms < 0)
+               AND session_rowid IN (SELECT id FROM sessions WHERE provider = 'cursor')",
+            params![CORRUPT_EPOCH_DURATION_THRESHOLD_MS],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('cursor_corrupt_turn_cleanup_revision', ?)",
+            params![CURSOR_CORRUPT_TURN_CLEANUP_REVISION.to_string()],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Lightweight read-only check for whether opening `db_path` will run a
     /// one-time schema/compression/normalization upgrade (used by the CLI to
     /// display a progress spinner before `IndexStore::open()` blocks).
     pub fn needs_upgrade_at(db_path: &Path) -> bool {
-        if !db_path.is_file() {
+        if !std::fs::metadata(db_path)
+            .map(|m| m.is_file() && m.len() > 0)
+            .unwrap_or(false)
+        {
             return false;
         }
         let Ok(conn) = Connection::open_with_flags(
@@ -1212,6 +1358,7 @@ impl IndexStore {
 
     /// Persist a key/value pair into the index `meta` table.
     pub fn meta_set_value(&self, key: &str, value: &str) -> Result<()> {
+        let _lock = self.acquire_write_lock()?;
         self.conn.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
             params![key, value],
@@ -1604,6 +1751,14 @@ impl IndexStore {
     /// Sync any provider whose index is stale. Each provider has its own
     /// staleness window and data-root stamp, so they sync independently.
     pub fn ensure_fresh(&mut self, providers: &[Provider]) -> Result<()> {
+        if !providers.iter().any(|p| self.provider_is_stale(p)) {
+            return Ok(());
+        }
+
+        // Serialize concurrent syncs across processes and re-check staleness
+        // once the lock is held so parallel `scriber` invocations wait cleanly
+        // for the first sync to finish instead of colliding on writes.
+        let _lock = self.acquire_write_lock()?;
         let stale: Vec<&Provider> = providers
             .iter()
             .filter(|p| self.provider_is_stale(p))
@@ -1614,7 +1769,7 @@ impl IndexStore {
 
         let mut result = Ok(());
         for provider in stale {
-            if let Err(e) = self.sync_provider(provider) {
+            if let Err(e) = self.sync_provider_locked(provider) {
                 result = Err(e);
                 break;
             }
@@ -1646,6 +1801,12 @@ impl IndexStore {
                     .and_then(|s| s.parse::<i64>().ok())
                     .unwrap_or(0)
                     < CLAUDE_PROJECT_PATH_REVISION
+            }
+            "cursor" => {
+                self.meta_get("cursor_turn_duration_revision")
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .unwrap_or(0)
+                    < CURSOR_TURN_DURATION_REVISION
             }
             _ => false,
         };
@@ -1755,6 +1916,14 @@ impl IndexStore {
     /// just the `pr_links` child table, and is revisioned per provider so large
     /// histories pay the cost once.
     pub fn ensure_pr_links_fresh(&mut self, providers: &[Provider]) -> Result<usize> {
+        let needs_backfill = providers.iter().any(|provider| {
+            let id = provider.id();
+            matches!(id, "codex" | "pi") && self.pr_link_derivation_is_stale(id)
+        });
+        if !needs_backfill {
+            return Ok(0);
+        }
+        let _lock = self.acquire_write_lock()?;
         let mut total = 0usize;
         for provider in providers {
             let provider_id = provider.id();
@@ -1783,7 +1952,9 @@ impl IndexStore {
             .collect::<rusqlite::Result<Vec<_>>>()?
         };
 
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
             "DELETE FROM pr_links WHERE session_rowid IN (SELECT id FROM sessions WHERE provider = ?)",
             params![provider_id],
@@ -1903,6 +2074,7 @@ impl IndexStore {
     /// — it discards retained/archived data — and only `scriber index --force`
     /// calls it.
     pub fn force_rebuild(&mut self, providers: &[Provider]) -> Result<usize> {
+        let _lock = self.acquire_write_lock()?;
         self.conn.execute_batch(
             "DELETE FROM messages_fts; DELETE FROM messages; DELETE FROM sessions;",
         )?;
@@ -1914,7 +2086,7 @@ impl IndexStore {
                 OR key = 'project_normalization_revision'",
             [],
         )?;
-        let count = self.sync(providers)?;
+        let count = self.sync_locked(providers)?;
         self.maybe_normalize_projects()?;
         let _ = self
             .conn
@@ -1924,13 +2096,14 @@ impl IndexStore {
 
     /// Run an incremental sync of every provider now (bypass staleness check).
     pub fn sync_now(&mut self, providers: &[Provider]) -> Result<usize> {
-        self.sync(providers)
+        let _lock = self.acquire_write_lock()?;
+        self.sync_locked(providers)
     }
 
-    fn sync(&mut self, providers: &[Provider]) -> Result<usize> {
+    fn sync_locked(&mut self, providers: &[Provider]) -> Result<usize> {
         let mut total = 0;
         for provider in providers {
-            total += self.sync_provider(provider)?;
+            total += self.sync_provider_locked(provider)?;
         }
         Ok(total)
     }
@@ -1938,7 +2111,8 @@ impl IndexStore {
     /// Incrementally sync one provider's transcripts. Every reconciliation query
     /// is scoped to `provider.id()` so a provider's sync never archives another
     /// provider's rows just because they aren't in this provider's enumeration.
-    fn sync_provider(&mut self, provider: &Provider) -> Result<usize> {
+    /// Callers must hold `acquire_write_lock()`.
+    fn sync_provider_locked(&mut self, provider: &Provider) -> Result<usize> {
         let provider_id = provider.id();
         let rederive_codex_tokens = provider_id == "codex"
             && self
@@ -1952,7 +2126,15 @@ impl IndexStore {
                 .and_then(|s| s.parse::<i64>().ok())
                 .unwrap_or(0)
                 < CLAUDE_PROJECT_PATH_REVISION;
-        let rederive_provider_data = rederive_codex_tokens || rederive_claude_project_paths;
+        let rederive_cursor_turn_durations = provider_id == "cursor"
+            && self
+                .meta_get("cursor_turn_duration_revision")
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(0)
+                < CURSOR_TURN_DURATION_REVISION;
+        let rederive_provider_data = rederive_codex_tokens
+            || rederive_claude_project_paths
+            || rederive_cursor_turn_durations;
 
         // Load known file states for THIS provider only. `id`/`present_on_disk`
         // let us re-index in place and un-archive a file that reappears.
@@ -2163,22 +2345,36 @@ impl IndexStore {
 
                 let discovered_source_key = discovered.source_key.clone();
                 let prior = known.get(path_str);
+                // Defensive lookup inside the write transaction in case a row
+                // for `file_path` was inserted outside our pre-scan (or
+                // duplicated in enumeration), preventing UNIQUE(file_path)
+                // constraint violations.
+                let existing_by_path: Option<i64> = if prior.is_some() {
+                    None
+                } else {
+                    tx.prepare_cached("SELECT id FROM sessions WHERE file_path = ?")?
+                        .query_row(params![path_str], |r| r.get(0))
+                        .optional()?
+                };
+                let matched_by_path = prior.is_some() || existing_by_path.is_some();
                 let mut reuse_id = match prior {
                     Some(k) => Some(k.id),
-                    None => discovered_source_key
-                        .as_ref()
-                        .and_then(|key| known_by_source.get(key))
-                        .filter(|k| {
-                            !discovered_paths.contains(&k.file_path)
-                                && !reused_source_rows.contains(&k.id)
-                        })
-                        .map(|k| k.id),
+                    None => existing_by_path.or_else(|| {
+                        discovered_source_key
+                            .as_ref()
+                            .and_then(|key| known_by_source.get(key))
+                            .filter(|k| {
+                                !discovered_paths.contains(&k.file_path)
+                                    && !reused_source_rows.contains(&k.id)
+                            })
+                            .map(|k| k.id)
+                    }),
                 };
 
                 let discovered_parent_session_id = discovered.parent_session_id.clone();
 
                 if provider_id == "codex"
-                    && prior.is_none()
+                    && !matched_by_path
                     && let Some(row_id) = reuse_id
                 {
                     let retained_tokens: i64 = tx.query_row(
@@ -2199,7 +2395,7 @@ impl IndexStore {
                 }
 
                 if let Some(row_id) = reuse_id {
-                    if prior.is_none()
+                    if !matched_by_path
                         && let Some(k) = discovered_source_key
                             .as_ref()
                             .and_then(|key| known_by_source.get(key))
@@ -2537,6 +2733,21 @@ impl IndexStore {
             tx.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES ('claude_project_path_revision', ?)",
                 params![CLAUDE_PROJECT_PATH_REVISION.to_string()],
+            )?;
+        } else if provider_id == "cursor" {
+            if rederive_cursor_turn_durations {
+                // Clean any remaining epoch-corrupted turns on retained-only or
+                // unparseable Cursor sessions before stamping the revision.
+                tx.execute(
+                    "DELETE FROM turn_durations
+                     WHERE (duration_ms >= ? OR duration_ms < 0)
+                       AND session_rowid IN (SELECT id FROM sessions WHERE provider = 'cursor')",
+                    params![CORRUPT_EPOCH_DURATION_THRESHOLD_MS],
+                )?;
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES ('cursor_turn_duration_revision', ?)",
+                params![CURSOR_TURN_DURATION_REVISION.to_string()],
             )?;
         }
 
@@ -4507,6 +4718,7 @@ impl IndexStore {
         older_than_secs: i64,
         filter: &ResolvedFilter,
     ) -> Result<usize> {
+        let _lock = self.acquire_write_lock()?;
         let cutoff = now_unix_secs() as i64 - older_than_secs;
         let (pred, pred_params) = filter.sql_predicates("s");
         // Pruning is explicitly destructive and must include retained physical
@@ -4525,7 +4737,9 @@ impl IndexStore {
             stmt.query_map(params_from_iter(binds), |row| row.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?
         };
-        let tx = self.conn.transaction()?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         for id in &ids {
             delete_session_derived(&tx, *id)?;
             tx.execute("DELETE FROM sessions WHERE id = ?", params![id])?;
@@ -4537,6 +4751,7 @@ impl IndexStore {
     }
 
     pub fn vacuum(&self) -> Result<()> {
+        let _lock = self.acquire_write_lock()?;
         self.conn.execute_batch("VACUUM")?;
         Ok(())
     }
@@ -4710,6 +4925,7 @@ impl IndexStore {
     /// or newer timestamp). Supports both Schema v9+ (`messages.content_zstd`)
     /// and legacy v5–v8 (`messages_fts` plaintext) source databases.
     pub fn merge_from(&mut self, source_db: &Path) -> Result<MergeReport> {
+        let _lock = self.acquire_write_lock()?;
         if !source_db.is_file() {
             anyhow::bail!("merge source database not found: {}", source_db.display());
         }
@@ -5166,10 +5382,16 @@ impl IndexStore {
                 )?;
                 let mut rows = src_st.query(params![s.id])?;
                 while let Some(r) = rows.next()? {
+                    let duration_ms: i64 = r.get(1)?;
+                    if s.provider == "cursor"
+                        && !(0..CORRUPT_EPOCH_DURATION_THRESHOLD_MS).contains(&duration_ms)
+                    {
+                        continue;
+                    }
                     dst_st.execute(params![
                         dst_rowid,
                         r.get::<_, i64>(0)?,
-                        r.get::<_, i64>(1)?,
+                        duration_ms,
                         r.get::<_, Option<String>>(2)?,
                     ])?;
                 }

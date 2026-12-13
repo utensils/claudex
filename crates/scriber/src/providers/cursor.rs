@@ -427,14 +427,10 @@ impl SessionProvider for CursorProvider {
                         entry.file_paths_modified.push(fp.to_string());
                     }
                 }
-                if let (Some(start), Some(end)) = (
-                    b["timingInfo"]["clientStartTime"].as_f64(),
-                    b["timingInfo"]["clientEndTime"].as_f64(),
-                ) && end >= start
-                {
+                if let Some(dur_ms) = extract_turn_duration_ms(&b["timingInfo"]) {
                     entry
                         .turn_durations
-                        .push(((end - start) as u64, ts_str.unwrap_or("").to_string()));
+                        .push((dur_ms, ts_str.unwrap_or("").to_string()));
                 }
             }
 
@@ -478,6 +474,41 @@ impl SessionProvider for CursorProvider {
 
         Ok(entry)
     }
+}
+
+/// Minimum Unix epoch timestamp in milliseconds (2001-09-09T01:46:40Z).
+///
+/// Cursor's `timingInfo` mixes two clocks: `clientStartTime` comes from
+/// `performance.now()` (DOMHighResTimeStamp in milliseconds since renderer
+/// start), whereas `clientRpcSendTime`, `clientSettleTime`, and
+/// `clientEndTime` come from `Date.now()` (Unix epoch milliseconds).
+/// Subtracting `clientStartTime` from `clientEndTime` yields ~55-year durations.
+const EPOCH_MS_THRESHOLD: f64 = 1_000_000_000_000.0;
+
+/// Extract a turn duration in milliseconds from a Cursor bubble's `timingInfo`
+/// object, refusing to subtract timestamps from mismatched clock domains or
+/// emit out-of-range durations.
+fn extract_turn_duration_ms(timing: &Value) -> Option<u64> {
+    let valid_end = |key: &str| timing[key].as_f64().filter(|v| v.is_finite() && *v > 0.0);
+    let end = valid_end("clientEndTime").or_else(|| valid_end("clientSettleTime"))?;
+    let end_is_epoch = end >= EPOCH_MS_THRESHOLD;
+
+    // Prefer `clientRpcSendTime` (same `Date.now()` clock domain as
+    // `clientEndTime` / `clientSettleTime`), falling back to `clientStartTime`
+    // only when both endpoints share the same clock domain.
+    for key in ["clientRpcSendTime", "clientStartTime"] {
+        let Some(start) = timing[key].as_f64().filter(|v| v.is_finite() && *v >= 0.0) else {
+            continue;
+        };
+        let start_is_epoch = start >= EPOCH_MS_THRESHOLD;
+        if start_is_epoch == end_is_epoch && end >= start {
+            let diff = (end - start).round();
+            if diff.is_finite() && (0.0..EPOCH_MS_THRESHOLD).contains(&diff) {
+                return Some(diff as u64);
+            }
+        }
+    }
+    None
 }
 
 fn combine_cursor_fp(len: i64, updated_ms: i64, bcount: i64, blen: i64) -> (i64, i64) {
@@ -554,4 +585,108 @@ fn load_composer_workspaces(user_dir: &Path) -> HashMap<String, String> {
         }
     }
     map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extract_turn_duration_ms;
+    use serde_json::json;
+
+    #[test]
+    fn extract_turn_duration_uses_rpc_send_time_when_client_start_is_monotonic() {
+        let timing = json!({
+            "clientStartTime": 60164771.80000001,
+            "clientRpcSendTime": 1767199310411i64,
+            "clientSettleTime": 1767199444186i64,
+            "clientEndTime": 1767199444186i64
+        });
+        assert_eq!(extract_turn_duration_ms(&timing), Some(133_775));
+    }
+
+    #[test]
+    fn extract_turn_duration_rejects_mismatched_clock_domains() {
+        let timing = json!({
+            "clientStartTime": 60164771.8,
+            "clientEndTime": 1767199444186i64
+        });
+        assert_eq!(extract_turn_duration_ms(&timing), None);
+    }
+
+    #[test]
+    fn extract_turn_duration_supports_settle_time_and_matching_domains() {
+        let settle_only = json!({
+            "clientStartTime": 1200.5,
+            "clientRpcSendTime": 1767199310000i64,
+            "clientSettleTime": 1767199325250i64
+        });
+        assert_eq!(extract_turn_duration_ms(&settle_only), Some(15_250));
+
+        let both_epoch = json!({
+            "clientStartTime": 1767199310000i64,
+            "clientEndTime": 1767199319500i64
+        });
+        assert_eq!(extract_turn_duration_ms(&both_epoch), Some(9_500));
+
+        let both_monotonic = json!({
+            "clientStartTime": 1000.2,
+            "clientEndTime": 5400.7
+        });
+        assert_eq!(extract_turn_duration_ms(&both_monotonic), Some(4_401));
+
+        let incomplete = json!({
+            "clientStartTime": 198527649.7,
+            "clientRpcSendTime": 1768881085245i64
+        });
+        assert_eq!(extract_turn_duration_ms(&incomplete), None);
+    }
+
+    #[test]
+    fn extract_turn_duration_handles_sentinels_skew_and_extreme_values() {
+        // Negative or zero clientEndTime falls back to valid clientSettleTime.
+        let neg_end = json!({
+            "clientRpcSendTime": 1767199310000i64,
+            "clientEndTime": -1,
+            "clientSettleTime": 1767199322000i64
+        });
+        assert_eq!(extract_turn_duration_ms(&neg_end), Some(12_000));
+
+        let zero_end = json!({
+            "clientRpcSendTime": 1767199310000i64,
+            "clientEndTime": 0,
+            "clientSettleTime": 1767199322500i64
+        });
+        assert_eq!(extract_turn_duration_ms(&zero_end), Some(12_500));
+
+        // Clock skew (end < start) is ignored.
+        let skewed = json!({
+            "clientStartTime": 5000.0,
+            "clientRpcSendTime": 1767199444186i64,
+            "clientEndTime": 1767199310411i64
+        });
+        assert_eq!(extract_turn_duration_ms(&skewed), None);
+
+        // Negative start time, null/non-numeric timingInfo are ignored.
+        let neg_start = json!({
+            "clientStartTime": -50.0,
+            "clientEndTime": 100.0
+        });
+        assert_eq!(extract_turn_duration_ms(&neg_start), None);
+        assert_eq!(extract_turn_duration_ms(&json!(null)), None);
+        assert_eq!(extract_turn_duration_ms(&json!("not-an-object")), None);
+
+        // Extreme / mismatched-unit epoch values (e.g. microseconds vs ms or
+        // 1e30 overflow) are rejected rather than emitting multi-decade or
+        // i64-wrapped negative durations.
+        let micro_vs_ms = json!({
+            "clientRpcSendTime": 1_767_199_310_411.0,
+            "clientEndTime": 1_767_199_444_186_000.0
+        });
+        assert_eq!(extract_turn_duration_ms(&micro_vs_ms), None);
+
+        let overflowing = json!({
+            "clientRpcSendTime": 1_767_199_310_411.0,
+            "clientEndTime": 1e30
+        });
+        assert_eq!(extract_turn_duration_ms(&overflowing), None);
+    }
 }
