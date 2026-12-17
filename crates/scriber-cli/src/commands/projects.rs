@@ -35,6 +35,7 @@ pub fn run(
                     "input_tokens": r.input_tokens,
                     "output_tokens": r.output_tokens,
                     "cache_creation_tokens": r.cache_creation_tokens,
+                    "cache_write_coverage": r.cache_write_coverage,
                     "cache_read_tokens": r.cache_read_tokens,
                     "cost_usd": r.cost_usd,
                     "last_activity": r.last_timestamp_ms

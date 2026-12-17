@@ -209,7 +209,8 @@ impl SessionProvider for AntigravityProvider {
 
                     let input = record["input_tokens"].as_u64().unwrap_or(0);
                     let cache_read = record["cache_read_tokens"].as_u64().unwrap_or(0);
-                    let cache_write = record["cache_creation_tokens"].as_u64().unwrap_or(0);
+                    let writes = record["cache_creation_tokens"].as_u64();
+                    let cache_write = writes.unwrap_or(0);
                     let output = record["output_tokens"].as_u64().unwrap_or(0);
                     // Antigravity reports total prompt input inclusive of cache_read when
                     // input >= cache_read; preserve exclusive input when input < cache_read.
@@ -219,7 +220,7 @@ impl SessionProvider for AntigravityProvider {
                         input
                     };
 
-                    if input > 0 || output > 0 || cache_read > 0 || cache_write > 0 {
+                    if input > 0 || output > 0 || cache_read > 0 || writes.is_some() {
                         entry.usage.input_tokens += net_input;
                         entry.usage.output_tokens += output;
                         entry.usage.cache_read_tokens += cache_read;
@@ -230,6 +231,8 @@ impl SessionProvider for AntigravityProvider {
                         stats.usage.input_tokens += net_input;
                         stats.usage.output_tokens += output;
                         stats.usage.cache_read_tokens += cache_read;
+                        entry.cache_write_coverage.observe(writes);
+                        stats.cache_write_coverage.observe(writes);
                         stats.usage.cache_creation_tokens += cache_write;
                         stats.assistant_message_count += 1;
                     }

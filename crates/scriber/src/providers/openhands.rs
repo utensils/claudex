@@ -173,7 +173,8 @@ impl SessionProvider for OpenHandsProvider {
                         let inp = usage["prompt_tokens"].as_u64().unwrap_or(0);
                         let out = usage["completion_tokens"].as_u64().unwrap_or(0);
                         let cr = usage["cache_read_tokens"].as_u64().unwrap_or(0);
-                        let cw = usage["cache_write_tokens"].as_u64().unwrap_or(0);
+                        let writes = usage["cache_write_tokens"].as_u64();
+                        let cw = writes.unwrap_or(0);
                         let net_in = if inp >= cr { inp - cr } else { inp };
                         entry.usage.input_tokens += net_in;
                         entry.usage.output_tokens += out;
@@ -183,6 +184,8 @@ impl SessionProvider for OpenHandsProvider {
                         st.usage.input_tokens += net_in;
                         st.usage.output_tokens += out;
                         st.usage.cache_read_tokens += cr;
+                        entry.cache_write_coverage.observe(writes);
+                        st.cache_write_coverage.observe(writes);
                         st.usage.cache_creation_tokens += cw;
                     }
                     if let Some(cost) = metrics["accumulated_cost"]

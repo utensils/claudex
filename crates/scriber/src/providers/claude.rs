@@ -79,8 +79,12 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
     // Maps seen `message.id` -> per-field high-water marks (in, out, cache_w, cache_r)
     // already counted for that API response so streaming chunks never double-count
     // yet upward updates on later blocks are still captured accurately.
-    let mut seen_assistant_ids: std::collections::HashMap<String, (u64, u64, u64, u64)> =
-        std::collections::HashMap::new();
+    struct SeenMessage {
+        counts: (u64, u64, u64, u64),
+        usage_model: Option<String>,
+        writes: Option<u64>,
+    }
+    let mut seen_assistant_ids = std::collections::HashMap::<String, SeenMessage>::new();
 
     stream_records(path, |record| {
         if entry.project_display.is_empty()
@@ -124,7 +128,9 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                 let usage = &msg["usage"];
                 let raw_input = usage["input_tokens"].as_u64().unwrap_or(0);
                 let raw_output = usage["output_tokens"].as_u64().unwrap_or(0);
-                let raw_cache_creation = usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+                let writes = usage["cache_creation_input_tokens"].as_u64();
+                let raw_cache_creation = writes.unwrap_or(0);
+                let mut model = msg["model"].as_str().unwrap_or("").to_owned();
                 let raw_cache_read = usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
 
                 // Deduplicate multi-block streaming lines sharing `message.id`:
@@ -138,7 +144,19 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                     cache_read_tokens,
                 ) = match msg_id {
                     Some(id) => match seen_assistant_ids.get_mut(id) {
-                        Some((prev_in, prev_out, prev_cw, prev_cr)) => {
+                        Some(seen) => {
+                            if model.is_empty()
+                                && let Some(previous) = &seen.usage_model
+                            {
+                                model.clone_from(previous);
+                            }
+                            if usage.is_object()
+                                && seen.usage_model.as_deref().is_none_or(str::is_empty)
+                            {
+                                seen.usage_model = Some(model.clone());
+                            }
+                            seen.writes = seen.writes.or(writes);
+                            let (prev_in, prev_out, prev_cw, prev_cr) = &mut seen.counts;
                             let d_in = raw_input.saturating_sub(*prev_in);
                             let d_out = raw_output.saturating_sub(*prev_out);
                             let d_cw = raw_cache_creation.saturating_sub(*prev_cw);
@@ -152,7 +170,16 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                         None => {
                             seen_assistant_ids.insert(
                                 id.to_string(),
-                                (raw_input, raw_output, raw_cache_creation, raw_cache_read),
+                                SeenMessage {
+                                    counts: (
+                                        raw_input,
+                                        raw_output,
+                                        raw_cache_creation,
+                                        raw_cache_read,
+                                    ),
+                                    usage_model: usage.is_object().then(|| model.to_owned()),
+                                    writes,
+                                },
                             );
                             (
                                 true,
@@ -194,8 +221,11 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
                     entry.iterations += usage["iterations"].as_u64().unwrap_or(0);
                 }
 
-                let model_key = msg["model"].as_str().unwrap_or("").to_string();
-                let model_stats = entry.model_usage.entry(model_key).or_default();
+                let model_stats = entry.model_usage.entry(model).or_default();
+                if msg_id.is_none() && usage.is_object() {
+                    entry.cache_write_coverage.observe(writes);
+                    model_stats.cache_write_coverage.observe(writes);
+                }
                 model_stats.usage.input_tokens += input_tokens;
                 model_stats.usage.output_tokens += output_tokens;
                 model_stats.usage.cache_creation_tokens += cache_creation_tokens;
@@ -333,6 +363,19 @@ pub fn parse_claude_session(path: &Path) -> Result<ProviderRecord> {
         }
         true
     })?;
+
+    // A later streaming block can be the first to report writes, even zero.
+    for seen in seen_assistant_ids.into_values() {
+        if let Some(model) = seen.usage_model {
+            entry.cache_write_coverage.observe(seen.writes);
+            entry
+                .model_usage
+                .entry(model)
+                .or_default()
+                .cache_write_coverage
+                .observe(seen.writes);
+        }
+    }
 
     // Fallback duration from timestamp range
     if entry.duration_ms == 0

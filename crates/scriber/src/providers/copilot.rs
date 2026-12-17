@@ -336,7 +336,7 @@ fn apply_shutdown_metrics(entry: &mut ProviderRecord, shutdown: &Value) {
                 .saturating_sub(cache_read)
                 .saturating_sub(cache_write),
         };
-        let stats = ModelSessionStats {
+        let mut stats = ModelSessionStats {
             usage: TokenUsage {
                 input_tokens: input,
                 output_tokens: usage["outputTokens"].as_u64().unwrap_or(0),
@@ -346,6 +346,10 @@ fn apply_shutdown_metrics(entry: &mut ProviderRecord, shutdown: &Value) {
             assistant_message_count: metrics["requests"]["count"].as_u64().unwrap_or(0),
             ..Default::default()
         };
+        stats
+            .cache_write_coverage
+            .observe(usage["cacheWriteTokens"].as_u64());
+        entry.cache_write_coverage.add(stats.cache_write_coverage);
         entry.usage.input_tokens += stats.usage.input_tokens;
         entry.usage.output_tokens += stats.usage.output_tokens;
         entry.usage.cache_creation_tokens += stats.usage.cache_creation_tokens;

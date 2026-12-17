@@ -319,3 +319,28 @@ fn aliased_task_root_preserves_identity_when_ui_becomes_api_transcript() {
         1
     );
 }
+
+#[test]
+fn cache_write_only_ui_and_history_are_alternatives() {
+    for ui in [json!({"cacheWrites":10}), json!({})] {
+        let tmp = TempDir::new().unwrap();
+        legacy(tmp.path());
+        write(
+            &tmp.path().join("tasks/task-example/ui_messages.json"),
+            &json!([{"type":"say","say":"api_req_started","text":ui.to_string(),"ts":1100}]),
+        );
+        write(
+            &tmp.path().join("state/taskHistory.json"),
+            &json!([{"id":"task-example","cacheWrites":10,"tokensIn":100,"tokensOut":5,"totalCost":0.2}]),
+        );
+        let p = ClineProvider::at(tmp.path().to_owned());
+        let rec = p.parse(&p.enumerate().unwrap()[0]).unwrap();
+        assert_eq!(rec.cache_write_coverage.reported, 1);
+        assert_eq!(rec.cache_write_coverage.unreported, 0);
+        let stats = rec.model_usage.values().next().unwrap();
+        assert_eq!(stats.usage.cache_creation_tokens, 10);
+        assert_eq!(stats.usage.input_tokens, 100);
+        assert_eq!(stats.usage.output_tokens, 5);
+        assert_eq!(stats.embedded_cost, Some(0.2));
+    }
+}

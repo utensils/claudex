@@ -140,6 +140,7 @@ fn run_by_provider(
                     "input_tokens": r.input_tokens,
                     "output_tokens": r.output_tokens,
                     "cache_creation_tokens": r.cache_creation_tokens,
+                    "cache_write_coverage": r.cache_write_coverage,
                     "cache_read_tokens": r.cache_read_tokens,
                     "models": r.models,
                     "cost_usd": r.cost_usd,
@@ -261,6 +262,7 @@ fn run_indexed(
                         "input_tokens": r.input_tokens,
                         "output_tokens": r.output_tokens,
                         "cache_creation_tokens": r.cache_creation_tokens,
+                        "cache_write_coverage": r.cache_write_coverage,
                         "cache_read_tokens": r.cache_read_tokens,
                         "cost_usd": r.cost_usd,
                     })
@@ -358,6 +360,7 @@ fn run_indexed(
                     "input_tokens": r.input_tokens,
                     "output_tokens": r.output_tokens,
                     "cache_creation_tokens": r.cache_creation_tokens,
+                    "cache_write_coverage": r.cache_write_coverage,
                     "cache_read_tokens": r.cache_read_tokens,
                     "avg_cost_per_session_usd": if r.session_count == 0 {
                         0.0
@@ -457,6 +460,7 @@ fn run_from_files(
 struct ProjectCost {
     project: String,
     usage: TokenUsage,
+    cache_write_coverage: scriber::types::CacheWriteCoverage,
     session_count: usize,
     total_cost: f64,
     models: Vec<String>,
@@ -484,12 +488,14 @@ fn run_by_project(
             .or_insert_with(|| ProjectCost {
                 project: display,
                 usage: TokenUsage::default(),
+                cache_write_coverage: Default::default(),
                 session_count: 0,
                 total_cost: 0.0,
                 models: Vec::new(),
             });
         entry.total_cost += stats.cost_usd();
         entry.usage.add(&stats.usage);
+        entry.cache_write_coverage.add(stats.cache_write_coverage);
         entry.session_count += 1;
         for family in session_model_families(&stats) {
             if !entry.models.contains(&family) {
@@ -529,6 +535,7 @@ fn run_by_project(
                     "input_tokens": r.usage.input_tokens,
                     "output_tokens": r.usage.output_tokens,
                     "cache_creation_tokens": r.usage.cache_creation_tokens,
+                    "cache_write_coverage": r.cache_write_coverage,
                     "cache_read_tokens": r.usage.cache_read_tokens,
                     "avg_cost_per_session_usd": if r.session_count == 0 {
                         0.0
@@ -642,6 +649,7 @@ fn run_per_session(
                     "input_tokens": stats.usage.input_tokens,
                     "output_tokens": stats.usage.output_tokens,
                     "cache_creation_tokens": stats.usage.cache_creation_tokens,
+                    "cache_write_coverage": stats.cache_write_coverage,
                     "cache_read_tokens": stats.usage.cache_read_tokens,
                     "cost_usd": cost,
                 })

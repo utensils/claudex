@@ -19,7 +19,7 @@ use crate::providers::pr::{
 use crate::stats::percentile_sorted;
 use crate::store::{canonical_project_path, decode_project_name};
 use crate::time_utils::local_day_start_ms;
-use crate::types::ModelPricing;
+use crate::types::{CacheWriteCoverage, ModelPricing};
 
 /// Convert an optional substring filter into a SQL `LIKE` value, NULL if absent.
 fn opt_like(filter: Option<&str>) -> SqlValue {
@@ -35,7 +35,19 @@ fn looks_like_session_id_prefix(selector: &str) -> bool {
 }
 
 const STALE_SECS: u64 = 300;
-const SCHEMA_VERSION: i64 = 10;
+const SCHEMA_VERSION: i64 = 11;
+
+// Count legacy usage rows only, excluding the empty side of LEFT JOINs.
+const COVERAGE_SQL: &str = "SUM(t.cache_write_reported), SUM(t.cache_write_unreported),
+                            COUNT(t.session_id) - COUNT(t.cache_write_reported)";
+
+fn read_coverage(row: &rusqlite::Row<'_>, start: usize) -> rusqlite::Result<CacheWriteCoverage> {
+    Ok(CacheWriteCoverage {
+        reported: row.get::<_, Option<i64>>(start)?.unwrap_or_default(),
+        unreported: row.get::<_, Option<i64>>(start + 1)?.unwrap_or_default(),
+        unknown: row.get::<_, Option<i64>>(start + 2)?.unwrap_or_default(),
+    })
+}
 
 /// Pricing-table revision. Bump this in any change that alters
 /// `ModelPricing::for_model`; on the next open, every `cost_source = 'computed'`
@@ -553,6 +565,7 @@ pub struct ProjectCostRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
     pub models: Vec<String>,
@@ -565,6 +578,7 @@ pub struct ProviderCostRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
     pub models: Vec<String>,
@@ -595,6 +609,7 @@ pub struct ProjectSummaryRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
     pub last_timestamp_ms: Option<i64>,
@@ -627,6 +642,7 @@ pub struct SessionCostRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
 }
@@ -649,6 +665,7 @@ pub struct CostSummary {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
 }
@@ -719,6 +736,7 @@ pub struct SummaryData {
     pub total_input_tokens: i64,
     pub total_output_tokens: i64,
     pub total_cache_creation: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub total_cache_read: i64,
     pub top_projects: Vec<(String, i64)>,
     pub top_tools: Vec<(String, i64)>,
@@ -779,6 +797,7 @@ pub struct ModelUsageRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
     pub avg_cost_per_session_usd: f64,
@@ -796,6 +815,7 @@ pub struct SessionModelUsageRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
     pub inference_geos: Vec<String>,
@@ -836,6 +856,7 @@ pub struct SessionDetail {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub cost_usd: f64,
     pub thinking_block_count: i64,
@@ -883,6 +904,7 @@ pub struct TimelineRow {
     pub input_tokens: i64,
     pub output_tokens: i64,
     pub cache_creation_tokens: i64,
+    pub cache_write_coverage: CacheWriteCoverage,
     pub cache_read_tokens: i64,
     pub tool_calls: i64,
     pub pr_count: i64,
@@ -921,6 +943,7 @@ struct ModelUsageAccumulator {
     input_tokens: i64,
     output_tokens: i64,
     cache_creation_tokens: i64,
+    cache_write_coverage: CacheWriteCoverage,
     cache_read_tokens: i64,
     cost_usd: f64,
     service_tiers: BTreeSet<String>,
@@ -928,6 +951,72 @@ struct ModelUsageAccumulator {
     speed_sum: f64,
     speed_samples: u64,
     total_iterations: i64,
+}
+
+/// Repair only unknown rows on an unchanged source. Matching the other
+/// counters prevents a partial parse from replacing richer retained data.
+/// A recovered write may already be included in gross prompt input (Codex).
+fn backfill_cache_writes(
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+    provider: &str,
+    entry: &crate::providers::ProviderRecord,
+) -> Result<bool> {
+    use crate::types::TokenUsage;
+    let mut stmt = tx.prepare_cached(
+        "UPDATE token_usage
+         SET cache_write_reported = ?1, cache_write_unreported = ?2,
+             input_tokens = ?3, cache_creation_tokens = ?4,
+             cost_usd = CASE WHEN cost_source = 'computed' AND cache_creation_tokens != ?4
+                             THEN ?5 ELSE cost_usd END,
+             fast_usage = CASE WHEN cache_creation_tokens != ?4 THEN ?6 ELSE fast_usage END
+         WHERE session_id = ?7 AND model IS ?8 AND cache_write_reported IS NULL
+           AND output_tokens = ?9 AND cache_read_tokens = ?10
+           AND (cache_creation_tokens = ?4 OR cache_creation_tokens = 0)
+           AND (input_tokens = ?3 OR (?11 AND cache_creation_tokens = 0 AND input_tokens = ?3 + ?4))",
+    )?;
+    let mut update = |model: Option<&str>,
+                      usage: &TokenUsage,
+                      fast: &TokenUsage,
+                      coverage: CacheWriteCoverage|
+     -> Result<usize> {
+        let coverage = coverage.for_usage(usage);
+        let fast_json = (fast.total_tokens() > 0)
+            .then(|| serde_json::to_string(fast))
+            .transpose()?;
+        Ok(stmt.execute(params![
+            coverage.reported,
+            coverage.unreported,
+            usage.input_tokens as i64,
+            usage.cache_creation_tokens as i64,
+            usage.cost_with_fast_usage(model, fast),
+            fast_json,
+            id,
+            model,
+            usage.output_tokens as i64,
+            usage.cache_read_tokens as i64,
+            matches!(provider, "codex" | "copilot"),
+        ])?)
+    };
+    let mut updated = 0;
+    if entry.model_usage.is_empty() {
+        updated += update(
+            entry.model.as_deref(),
+            &entry.usage,
+            &TokenUsage::default(),
+            entry.cache_write_coverage,
+        )?;
+    } else {
+        for (model, stats) in &entry.model_usage {
+            updated += update(
+                (!model.is_empty()).then_some(model.as_str()),
+                &stats.usage,
+                &stats.fast_usage,
+                stats.cache_write_coverage,
+            )?;
+        }
+    }
+    Ok(updated > 0)
 }
 
 // --- Internal sync types ---
@@ -940,6 +1029,7 @@ struct KnownFile {
     size: i64,
     mtime: i64,
     present: i64,
+    needs_coverage: bool,
     file_path: String,
 }
 
@@ -1156,7 +1246,9 @@ impl IndexStore {
                 service_tier          TEXT,
                 iterations            INTEGER NOT NULL DEFAULT 0,
                 cost_source           TEXT    NOT NULL DEFAULT 'computed',
-                fast_usage            TEXT
+                fast_usage            TEXT,
+                cache_write_reported  INTEGER,
+                cache_write_unreported INTEGER
             );
             CREATE INDEX IF NOT EXISTS idx_token_usage_session ON token_usage(session_id);
             CREATE INDEX IF NOT EXISTS idx_token_usage_session_model ON token_usage(session_id, model);
@@ -1546,6 +1638,11 @@ impl IndexStore {
                  CREATE INDEX IF NOT EXISTS idx_turn_durations_duration
                      ON turn_durations(duration_ms, session_rowid);",
             )?;
+        }
+        // v10 → v11: NULL preserves unknown coverage for retained usage.
+        if from_ver < 11 {
+            self.add_column_if_missing("token_usage", "cache_write_reported", "INTEGER")?;
+            self.add_column_if_missing("token_usage", "cache_write_unreported", "INTEGER")?;
         }
         Ok(migrated_fts)
     }
@@ -2142,7 +2239,9 @@ impl IndexStore {
         let mut known_by_source: HashMap<String, KnownFile> = HashMap::new();
         {
             let mut stmt = self.conn.prepare(
-                "SELECT file_path, id, file_size, file_mtime, present_on_disk, source_key
+                "SELECT file_path, id, file_size, file_mtime, present_on_disk, source_key,
+                        EXISTS (SELECT 1 FROM token_usage t WHERE t.session_id = sessions.id
+                                AND t.cache_write_reported IS NULL)
                  FROM sessions WHERE provider = ? ORDER BY superseded_by IS NULL",
             )?;
             let rows = stmt.query_map(params![provider_id], |row| {
@@ -2154,6 +2253,7 @@ impl IndexStore {
                         size: row.get::<_, i64>(2)?,
                         mtime: row.get::<_, i64>(3)?,
                         present: row.get::<_, i64>(4)?,
+                        needs_coverage: row.get(6)?,
                         file_path,
                     },
                     row.get::<_, Option<String>>(5)?,
@@ -2184,6 +2284,7 @@ impl IndexStore {
         struct ParseTask<'a> {
             discovered: &'a crate::providers::DiscoveredFile,
             path_str: String,
+            backfill_id: Option<i64>,
             size: i64,
             mtime: i64,
         }
@@ -2197,6 +2298,7 @@ impl IndexStore {
                 Ok(fingerprint) => fingerprint,
                 Err(_) => continue,
             };
+            let mut backfill_id = None;
             if let Some(k) = known.get(&path_str)
                 && k.size == size
                 && k.mtime == mtime
@@ -2205,9 +2307,13 @@ impl IndexStore {
                 if k.present == 0 {
                     unarchive_ids.push(k.id);
                 }
-                continue;
+                if !k.needs_coverage {
+                    continue;
+                }
+                backfill_id = Some(k.id);
             }
             parse_tasks.push(ParseTask {
+                backfill_id,
                 discovered,
                 path_str,
                 size,
@@ -2224,16 +2330,26 @@ impl IndexStore {
             usize,
             Result<(crate::providers::ProviderRecord, Vec<ParsedMsg>)>,
         );
-        let parse_one = |discovered: &crate::providers::DiscoveredFile| -> Result<(crate::providers::ProviderRecord, Vec<ParsedMsg>)> {
-            let mut entry = provider.parse(discovered)?;
-            let raw_msgs = std::mem::take(&mut entry.messages);
-            let mut msgs = Vec::with_capacity(raw_msgs.len());
-            for m in raw_msgs {
-                let blob = compress_message(&m.content)?;
-                msgs.push((encode_msg_type(&m.msg_type), m.timestamp_ms, m.content, blob));
-            }
-            Ok((entry, msgs))
-        };
+        let parse_one =
+            |task: &ParseTask| -> Result<(crate::providers::ProviderRecord, Vec<ParsedMsg>)> {
+                let mut entry = provider.parse(task.discovered)?;
+                if task.backfill_id.is_some() {
+                    entry.messages.clear();
+                    return Ok((entry, Vec::new()));
+                }
+                let raw_msgs = std::mem::take(&mut entry.messages);
+                let mut msgs = Vec::with_capacity(raw_msgs.len());
+                for m in raw_msgs {
+                    let blob = compress_message(&m.content)?;
+                    msgs.push((
+                        encode_msg_type(&m.msg_type),
+                        m.timestamp_ms,
+                        m.content,
+                        blob,
+                    ));
+                }
+                Ok((entry, msgs))
+            };
 
         // Seed canonical project/worktree resolver with known non-worktree roots
         // and user config overrides before writing.
@@ -2278,7 +2394,7 @@ impl IndexStore {
             let parsed_results: Vec<ParsedBatchItem> = if wave.len() <= 2 {
                 wave.iter()
                     .enumerate()
-                    .map(|(i, task)| (base_idx + i, parse_one(task.discovered)))
+                    .map(|(i, task)| (base_idx + i, parse_one(task)))
                     .collect()
             } else {
                 let workers = std::thread::available_parallelism()
@@ -2299,7 +2415,7 @@ impl IndexStore {
                                 if i >= wave.len() {
                                     break;
                                 }
-                                local.push((base_idx + i, parse_one(wave[i].discovered)));
+                                local.push((base_idx + i, parse_one(&wave[i])));
                             }
                             local
                         }));
@@ -2342,6 +2458,13 @@ impl IndexStore {
                 let Ok((mut entry, precompressed_msgs)) = parsed else {
                     continue;
                 };
+
+                if let Some(id) = task.backfill_id {
+                    if backfill_cache_writes(&tx, id, provider_id, &entry)? {
+                        indexed_count += 1;
+                    }
+                    continue;
+                }
 
                 let discovered_source_key = discovered.source_key.clone();
                 let prior = known.get(path_str);
@@ -2514,7 +2637,10 @@ impl IndexStore {
                     tx.last_insert_rowid()
                 };
 
-                if entry.model_usage.is_empty() && entry.usage.total_tokens() > 0 {
+                if entry.model_usage.is_empty()
+                    && (entry.usage.total_tokens() > 0 || entry.cache_write_coverage.reported > 0)
+                {
+                    let coverage = entry.cache_write_coverage.for_usage(&entry.usage);
                     let (cost, cost_source) = match entry.embedded_cost {
                         Some(c) => (c, "provider"),
                         None => (
@@ -2526,8 +2652,8 @@ impl IndexStore {
                         r#"INSERT INTO token_usage
                        (session_id, model, assistant_message_count, input_tokens, output_tokens,
                         cache_creation_tokens, cache_read_tokens, cost_usd,
-                        inference_geo, speed, service_tier, iterations, cost_source)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                        inference_geo, speed, service_tier, iterations, cost_source, cache_write_reported, cache_write_unreported)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
                     )?;
                     stmt.execute(params![
                         row_id,
@@ -2543,6 +2669,8 @@ impl IndexStore {
                         entry.service_tier,
                         entry.iterations as i64,
                         cost_source,
+                        coverage.reported,
+                        coverage.unreported,
                     ])?;
                 } else if !entry.model_usage.is_empty() {
                     let session_total_tokens: u64 = entry.usage.total_tokens()
@@ -2555,10 +2683,11 @@ impl IndexStore {
                         r#"INSERT INTO token_usage
                        (session_id, model, assistant_message_count, input_tokens, output_tokens,
                         cache_creation_tokens, cache_read_tokens, cost_usd,
-                        inference_geo, speed, service_tier, iterations, cost_source, fast_usage)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
+                        inference_geo, speed, service_tier, iterations, cost_source, fast_usage, cache_write_reported, cache_write_unreported)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"#,
                     )?;
                     for (model, usage) in &entry.model_usage {
+                        let coverage = usage.cache_write_coverage.for_usage(&usage.usage);
                         if usage.usage.total_tokens() == 0
                             && (session_total_tokens > 0 || model.is_empty())
                         {
@@ -2598,6 +2727,8 @@ impl IndexStore {
                             usage.iterations as i64,
                             cost_source,
                             fast_json,
+                            coverage.reported,
+                            coverage.unreported,
                         ])?;
                     }
                 }
@@ -2915,7 +3046,8 @@ impl IndexStore {
                       COALESCE(SUM(t.cache_creation_tokens), 0),
                       COALESCE(SUM(t.cache_read_tokens), 0),
                       COALESCE(SUM(t.cost_usd), 0),
-                      GROUP_CONCAT(DISTINCT t.model)
+                      GROUP_CONCAT(DISTINCT t.model),
+                      {COVERAGE_SQL}
                FROM ranked_usage_sessions s
                LEFT JOIN token_usage t ON t.session_id = s.id
                WHERE s.usage_rank = 1
@@ -2939,12 +3071,23 @@ impl IndexStore {
                 row.get::<_, i64>(5)?,
                 row.get::<_, f64>(6)?,
                 models_raw,
+                read_coverage(row, 8)?,
             ))
         })?;
 
         let mut result = Vec::new();
         for row in rows {
-            let (project, session_count, inp, out, cache_c, cache_r, cost, models_raw) = row?;
+            let (
+                project,
+                session_count,
+                inp,
+                out,
+                cache_c,
+                cache_r,
+                cost,
+                models_raw,
+                cache_write_coverage,
+            ) = row?;
             let models = model_families_from_concat(models_raw.as_deref());
             result.push(ProjectCostRow {
                 project,
@@ -2952,6 +3095,7 @@ impl IndexStore {
                 input_tokens: inp,
                 output_tokens: out,
                 cache_creation_tokens: cache_c,
+                cache_write_coverage,
                 cache_read_tokens: cache_r,
                 cost_usd: cost,
                 models,
@@ -2976,7 +3120,8 @@ impl IndexStore {
                       COALESCE(SUM(t.cache_creation_tokens), 0),
                       COALESCE(SUM(t.cache_read_tokens), 0),
                       COALESCE(SUM(t.cost_usd), 0),
-                      GROUP_CONCAT(DISTINCT t.model)
+                      GROUP_CONCAT(DISTINCT t.model),
+                      {COVERAGE_SQL}
                FROM ranked_usage_sessions s
                LEFT JOIN token_usage t ON t.session_id = s.id
                WHERE s.usage_rank = 1
@@ -2998,18 +3143,30 @@ impl IndexStore {
                 row.get::<_, i64>(5)?,
                 row.get::<_, f64>(6)?,
                 models_raw,
+                read_coverage(row, 8)?,
             ))
         })?;
 
         let mut result = Vec::new();
         for row in rows {
-            let (provider, session_count, inp, out, cache_c, cache_r, cost, models_raw) = row?;
+            let (
+                provider,
+                session_count,
+                inp,
+                out,
+                cache_c,
+                cache_r,
+                cost,
+                models_raw,
+                cache_write_coverage,
+            ) = row?;
             result.push(ProviderCostRow {
                 provider,
                 session_count,
                 input_tokens: inp,
                 output_tokens: out,
                 cache_creation_tokens: cache_c,
+                cache_write_coverage,
                 cache_read_tokens: cache_r,
                 cost_usd: cost,
                 models: model_families_from_concat(models_raw.as_deref()),
@@ -3036,7 +3193,8 @@ impl IndexStore {
                       COALESCE(SUM(t.output_tokens), 0),
                       COALESCE(SUM(t.cache_creation_tokens), 0),
                       COALESCE(SUM(t.cache_read_tokens), 0),
-                      COALESCE(SUM(t.cost_usd), 0)
+                      COALESCE(SUM(t.cost_usd), 0),
+                      {COVERAGE_SQL}
                FROM ranked_usage_sessions s
                JOIN token_usage t ON t.session_id = s.id
                WHERE (t.input_tokens + t.output_tokens + t.cache_creation_tokens + t.cache_read_tokens) > 0
@@ -3060,6 +3218,7 @@ impl IndexStore {
                 input_tokens: row.get(5)?,
                 output_tokens: row.get(6)?,
                 cache_creation_tokens: row.get(7)?,
+                cache_write_coverage: read_coverage(row, 10)?,
                 cache_read_tokens: row.get(8)?,
                 cost_usd: row.get(9)?,
             })
@@ -3092,7 +3251,8 @@ impl IndexStore {
                       COALESCE(SUM(t.output_tokens), 0),
                       COALESCE(SUM(t.cache_creation_tokens), 0),
                       COALESCE(SUM(t.cache_read_tokens), 0),
-                      COALESCE(SUM(t.cost_usd), 0)
+                      COALESCE(SUM(t.cost_usd), 0),
+                      {COVERAGE_SQL}
                FROM ranked_usage_sessions s
                LEFT JOIN token_usage t ON t.session_id = s.id
                WHERE s.usage_rank = 1
@@ -3109,6 +3269,7 @@ impl IndexStore {
                 input_tokens: row.get(3)?,
                 output_tokens: row.get(4)?,
                 cache_creation_tokens: row.get(5)?,
+                cache_write_coverage: read_coverage(row, 8)?,
                 cache_read_tokens: row.get(6)?,
                 cost_usd: row.get(7)?,
             })
@@ -3550,7 +3711,9 @@ impl IndexStore {
                           SUM(cache_creation_tokens) AS cache_creation_tokens,
                           SUM(cache_read_tokens) AS cache_read_tokens,
                           SUM(cost_usd) AS cost_usd,
-                          GROUP_CONCAT(DISTINCT model) AS models
+                          GROUP_CONCAT(DISTINCT model) AS models,
+                          SUM(cache_write_reported) AS reported, SUM(cache_write_unreported) AS unreported,
+                          COUNT(*) - COUNT(cache_write_reported) AS unknown_rows
                    FROM token_usage
                    WHERE session_id IN (SELECT id FROM filtered WHERE usage_rank = 1)
                    GROUP BY session_id
@@ -3567,7 +3730,7 @@ impl IndexStore {
                       COALESCE(u.cache_creation_tokens, 0),
                       COALESCE(u.cache_read_tokens, 0),
                       COALESCE(u.cost_usd, 0.0),
-                      u.models
+                      u.models, u.reported, u.unreported, u.unknown_rows
                FROM filtered f
                LEFT JOIN usage_by_session u ON u.session_id = f.id AND f.usage_rank = 1"#
         );
@@ -3589,6 +3752,7 @@ impl IndexStore {
             input_tokens: i64,
             output_tokens: i64,
             cache_creation_tokens: i64,
+            cache_write_coverage: CacheWriteCoverage,
             cache_read_tokens: i64,
             cost_usd: f64,
             last_ts: Option<i64>,
@@ -3611,6 +3775,7 @@ impl IndexStore {
                 r.get::<_, i64>(10)?,
                 r.get::<_, f64>(11)?,
                 r.get::<_, Option<String>>(12)?,
+                read_coverage(r, 13)?,
             ))
         })?;
         for row in rows {
@@ -3628,6 +3793,7 @@ impl IndexStore {
                 cr,
                 cost,
                 models_raw,
+                coverage,
             ) = row?;
             let acc = by_project.entry(project).or_insert_with(|| ProjAcc {
                 repo_remote: None,
@@ -3638,6 +3804,7 @@ impl IndexStore {
                 input_tokens: 0,
                 output_tokens: 0,
                 cache_creation_tokens: 0,
+                cache_write_coverage: CacheWriteCoverage::default(),
                 cache_read_tokens: 0,
                 cost_usd: 0.0,
                 last_ts: None,
@@ -3653,6 +3820,7 @@ impl IndexStore {
             acc.input_tokens += inp;
             acc.output_tokens += out;
             acc.cache_creation_tokens += cw;
+            acc.cache_write_coverage.add(coverage);
             acc.cache_read_tokens += cr;
             acc.cost_usd += cost;
             if let Some(ts) = activity_ts {
@@ -3707,6 +3875,7 @@ impl IndexStore {
                     input_tokens: acc.input_tokens,
                     output_tokens: acc.output_tokens,
                     cache_creation_tokens: acc.cache_creation_tokens,
+                    cache_write_coverage: acc.cache_write_coverage,
                     cache_read_tokens: acc.cache_read_tokens,
                     cost_usd: acc.cost_usd,
                     last_timestamp_ms: acc.last_ts,
@@ -3939,7 +4108,8 @@ impl IndexStore {
                       t.service_tier,
                       t.inference_geo,
                       t.speed,
-                      COALESCE(t.iterations, 0)
+                      COALESCE(t.iterations, 0),
+                      t.cache_write_reported, t.cache_write_unreported, t.cache_write_reported IS NULL
                FROM token_usage t
                JOIN ranked_usage_sessions s ON s.id = t.session_id
                WHERE s.usage_rank = 1
@@ -3962,6 +4132,7 @@ impl IndexStore {
                 row.get::<_, Option<String>>(8)?,
                 row.get::<_, Option<f64>>(9)?,
                 row.get::<_, i64>(10)?,
+                read_coverage(row, 11)?,
             ))
         })?;
 
@@ -3979,12 +4150,14 @@ impl IndexStore {
                 inference_geos,
                 speed,
                 iterations,
+                coverage,
             ) = row?;
             let entry = aggregated.entry(model).or_default();
             entry.session_ids.insert(session_id);
             entry.input_tokens += input_tokens;
             entry.output_tokens += output_tokens;
             entry.cache_creation_tokens += cache_creation_tokens;
+            entry.cache_write_coverage.add(coverage);
             entry.cache_read_tokens += cache_read_tokens;
             entry.cost_usd += cost_usd;
             entry.total_iterations += iterations;
@@ -4014,6 +4187,7 @@ impl IndexStore {
                     input_tokens: acc.input_tokens,
                     output_tokens: acc.output_tokens,
                     cache_creation_tokens: acc.cache_creation_tokens,
+                    cache_write_coverage: acc.cache_write_coverage,
                     cache_read_tokens: acc.cache_read_tokens,
                     cost_usd: acc.cost_usd,
                     avg_cost_per_session_usd: if session_count == 0 {
@@ -4135,20 +4309,22 @@ impl IndexStore {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
 
-        let (input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cost_usd): (
-            i64,
-            i64,
-            i64,
-            i64,
-            f64,
-        ) = self.conn.query_row(
+        let (
+            input_tokens,
+            output_tokens,
+            cache_creation_tokens,
+            cache_read_tokens,
+            cost_usd,
+            cache_write_coverage,
+        ): (i64, i64, i64, i64, f64, CacheWriteCoverage) = self.conn.query_row(
             &format!(
                 r#"SELECT COALESCE(SUM(input_tokens), 0),
                           COALESCE(SUM(output_tokens), 0),
                           COALESCE(SUM(cache_creation_tokens), 0),
                           COALESCE(SUM(cache_read_tokens), 0),
-                          COALESCE(SUM(cost_usd), 0)
-                   FROM token_usage
+                          COALESCE(SUM(cost_usd), 0),
+                          {COVERAGE_SQL}
+                   FROM token_usage t
                    WHERE {token_filter}"#,
             ),
             [],
@@ -4159,6 +4335,7 @@ impl IndexStore {
                     row.get(2)?,
                     row.get(3)?,
                     row.get(4)?,
+                    read_coverage(row, 5)?,
                 ))
             },
         )?;
@@ -4311,8 +4488,9 @@ impl IndexStore {
                           GROUP_CONCAT(DISTINCT inference_geo),
                           GROUP_CONCAT(DISTINCT service_tier),
                           AVG(speed),
-                          SUM(iterations)
-                   FROM token_usage
+                          SUM(iterations),
+                          {COVERAGE_SQL}
+                   FROM token_usage t
                    WHERE {token_filter}
                    GROUP BY model
                    ORDER BY SUM(cost_usd) DESC, model ASC"#
@@ -4324,6 +4502,7 @@ impl IndexStore {
                     input_tokens: row.get(2)?,
                     output_tokens: row.get(3)?,
                     cache_creation_tokens: row.get(4)?,
+                    cache_write_coverage: read_coverage(row, 11)?,
                     cache_read_tokens: row.get(5)?,
                     cost_usd: row.get(6)?,
                     inference_geos: split_joined_values(
@@ -4350,6 +4529,7 @@ impl IndexStore {
             input_tokens,
             output_tokens,
             cache_creation_tokens,
+            cache_write_coverage,
             cache_read_tokens,
             cost_usd,
             thinking_block_count,
@@ -4400,13 +4580,14 @@ impl IndexStore {
         // Pass 2: single scan over `token_usage` for all-time & this-week cost + tokens.
         let mut usage_binds = vec![SqlValue::Integer(week_start_ms)];
         usage_binds.extend(pred_params.clone());
-        let (total_cost, week_cost, total_in, total_out, total_cc, total_cr): (
+        let (total_cost, week_cost, total_in, total_out, total_cc, total_cr, cache_write_coverage): (
             f64,
             f64,
             i64,
             i64,
             i64,
             i64,
+            CacheWriteCoverage,
         ) = self.conn.query_row(
             &format!(
                 r#"SELECT COALESCE(SUM(t.cost_usd), 0),
@@ -4414,7 +4595,8 @@ impl IndexStore {
                       COALESCE(SUM(t.input_tokens), 0),
                       COALESCE(SUM(t.output_tokens), 0),
                       COALESCE(SUM(t.cache_creation_tokens), 0),
-                      COALESCE(SUM(t.cache_read_tokens), 0)
+                      COALESCE(SUM(t.cache_read_tokens), 0),
+                      {COVERAGE_SQL}
                FROM token_usage t
                JOIN sessions s ON s.id = t.session_id
                WHERE 1 = 1 {pred}"#
@@ -4428,6 +4610,7 @@ impl IndexStore {
                     row.get(3)?,
                     row.get(4)?,
                     row.get(5)?,
+                    read_coverage(row, 6)?,
                 ))
             },
         )?;
@@ -4614,6 +4797,7 @@ impl IndexStore {
             total_input_tokens: total_in,
             total_output_tokens: total_out,
             total_cache_creation: total_cc,
+            cache_write_coverage,
             total_cache_read: total_cr,
             top_projects,
             top_tools,
@@ -4782,7 +4966,9 @@ impl IndexStore {
                           SUM(input_tokens) AS input_tokens,
                           SUM(output_tokens) AS output_tokens,
                           SUM(cache_creation_tokens) AS cache_creation_tokens,
-                          SUM(cache_read_tokens) AS cache_read_tokens
+                          SUM(cache_read_tokens) AS cache_read_tokens,
+                          SUM(cache_write_reported) AS reported, SUM(cache_write_unreported) AS unreported,
+                          COUNT(*) - COUNT(cache_write_reported) AS unknown_rows
                    FROM token_usage
                    WHERE session_id IN (SELECT id FROM filtered_sessions)
                    GROUP BY session_id
@@ -4819,7 +5005,8 @@ impl IndexStore {
                       CASE WHEN COALESCE(SUM(ts.turn_count), 0) > 0
                            THEN SUM(ts.total_turn_duration_ms) / SUM(ts.turn_count)
                            ELSE NULL
-                      END
+                      END,
+                      SUM(t.reported), SUM(t.unreported), SUM(t.unknown_rows)
                FROM filtered_sessions s
                LEFT JOIN token_by_session t ON t.session_id = s.id
                LEFT JOIN tools_by_session tb ON tb.session_id = s.id
@@ -4846,6 +5033,7 @@ impl IndexStore {
                 tool_calls: row.get::<_, Option<i64>>(7)?.unwrap_or(0),
                 pr_count: row.get(8)?,
                 avg_turn_duration_ms: row.get(9)?,
+                cache_write_coverage: read_coverage(row, 10)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -5148,11 +5336,18 @@ impl IndexStore {
         } else {
             "NULL"
         };
+        let coverage_expr = if src_tu_cols.contains("cache_write_reported")
+            && src_tu_cols.contains("cache_write_unreported")
+        {
+            "cache_write_reported, cache_write_unreported"
+        } else {
+            "NULL, NULL"
+        };
         let src_tu_sql = format!(
             "SELECT model, assistant_message_count, input_tokens, output_tokens,
                     cache_creation_tokens, cache_read_tokens, cost_usd,
                     inference_geo, speed, service_tier, iterations,
-                    {tu_cost_source_expr}, {tu_fast_expr}
+                    {tu_cost_source_expr}, {tu_fast_expr}, {coverage_expr}
              FROM token_usage WHERE session_id = ?"
         );
         let has_tool_calls = table_exists(&src, "tool_calls");
@@ -5327,8 +5522,8 @@ impl IndexStore {
                     "INSERT INTO token_usage (
                         session_id, model, assistant_message_count, input_tokens, output_tokens,
                         cache_creation_tokens, cache_read_tokens, cost_usd,
-                        inference_geo, speed, service_tier, iterations, cost_source, fast_usage
-                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        inference_geo, speed, service_tier, iterations, cost_source, fast_usage, cache_write_reported, cache_write_unreported
+                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 )?;
                 let mut rows = src_st.query(params![s.id])?;
                 while let Some(r) = rows.next()? {
@@ -5352,6 +5547,8 @@ impl IndexStore {
                         r.get::<_, i64>(10)?,
                         cost_source,
                         r.get::<_, Option<String>>(12)?,
+                        r.get::<_, Option<i64>>(13)?,
+                        r.get::<_, Option<i64>>(14)?,
                     ])?;
                 }
             }

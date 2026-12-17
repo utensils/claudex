@@ -114,20 +114,32 @@ fn parse_ts(ts: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Token usage normalized into scriber's fresh/cache-write/cache-read buckets.
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Clone, Copy)]
 struct CodexTokens {
     input: u64,
     cached_input: u64,
     cache_write_input: u64,
+    coverage: crate::types::CacheWriteCoverage,
     output: u64,
 }
 
 impl CodexTokens {
+    // Rate-limit replays can differ in field presence alone.
+    fn counts(self) -> (u64, u64, u64, u64) {
+        (
+            self.input,
+            self.cached_input,
+            self.cache_write_input,
+            self.output,
+        )
+    }
+
     fn add(&mut self, other: &Self) {
         self.input += other.input;
         self.cached_input += other.cached_input;
         self.cache_write_input += other.cache_write_input;
         self.output += other.output;
+        self.coverage.add(other.coverage);
     }
 }
 
@@ -151,7 +163,24 @@ impl CodexTokenTracker {
 
         // Codex frequently re-emits identical `token_count` events (e.g. on
         // rate-limit updates) with the exact same cumulative & last usage.
-        if cur_cum.is_some() && cur_cum == self.last_cumulative && cur_delta == self.last_delta {
+        if cur_cum.is_some()
+            && cur_cum.map(CodexTokens::counts) == self.last_cumulative.map(CodexTokens::counts)
+            && cur_delta.map(CodexTokens::counts) == self.last_delta.map(CodexTokens::counts)
+        {
+            // A repeat may fill in an omitted zero for the same usage sample.
+            if let (Some(delta), Some(last), Some(acc)) =
+                (cur_delta, &mut self.last_delta, &mut self.delta)
+                && delta.coverage.reported > last.coverage.reported
+            {
+                acc.coverage.unreported -= 1;
+                acc.coverage.reported += 1;
+                *last = delta;
+            }
+            if let (Some(cum), Some(last)) = (cur_cum, &mut self.cumulative)
+                && cum.coverage.reported > last.coverage.reported
+            {
+                *last = cum;
+            }
             return;
         }
         if cur_cum.is_some() {
@@ -331,6 +360,7 @@ fn parse_codex_session(path: &Path) -> Result<ProviderRecord> {
             .saturating_sub(t.cache_write_input);
         entry.usage.cache_read_tokens = t.cached_input;
         entry.usage.cache_creation_tokens = t.cache_write_input;
+        entry.cache_write_coverage = t.coverage;
         entry.usage.output_tokens = t.output;
     }
 
@@ -507,10 +537,17 @@ fn handle_payload(
 }
 
 fn codex_tokens(usage: &Value) -> Option<CodexTokens> {
-    usage.is_object().then(|| CodexTokens {
+    if !usage.is_object() {
+        return None;
+    }
+    let writes = usage["cache_write_input_tokens"].as_u64();
+    let mut coverage = crate::types::CacheWriteCoverage::default();
+    coverage.observe(writes);
+    Some(CodexTokens {
+        coverage,
         input: usage["input_tokens"].as_u64().unwrap_or(0),
         cached_input: usage["cached_input_tokens"].as_u64().unwrap_or(0),
-        cache_write_input: usage["cache_write_input_tokens"].as_u64().unwrap_or(0),
+        cache_write_input: writes.unwrap_or(0),
         output: usage["output_tokens"].as_u64().unwrap_or(0),
     })
 }

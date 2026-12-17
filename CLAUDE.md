@@ -300,7 +300,7 @@ scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
   reporting spans every provider whose root exists (`providers::enabled_default()`).
   Filtering happens at query time (`--provider`), never at sync time — the index
   always holds everything available.
-- **Schema v10 + zstd-compressed messages & contentless FTS5.** `messages` stores
+- **Schema v11 + zstd-compressed messages & contentless FTS5.** `messages` stores
   zstd-compressed blobs (`content_zstd`) paired with a contentless FTS5 table
   (`content='', contentless_delete=1`) and `AFTER DELETE` trigger; `sessions`
   stores `raw_cwd`, `worktree_name`, and `repo_remote`. `IndexStore::open_at`
@@ -308,6 +308,9 @@ scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
   current; ingestion uses bounded parallel waves (256 files/wave) and
   `BEGIN IMMEDIATE` transactions. `IndexStore::merge_from` supports read-only
   multi-machine merging from v9+ and legacy v5–v8 databases.
+- **Cache writes** keep numeric `cache_creation_tokens` separate from
+  `cache_write_coverage`. Normal sync backfills nullable legacy counters from
+  matching sources without rewriting messages or provider costs.
 - **Extra session directories are additive.** `config::SourceConfig` loads `config.json` from the state directory, `SCRIBER_CONFIG`, or CLI `--config`; repeatable global `--session-dir PROVIDER=PATH` adds directories for every provider. Relative config paths resolve beside the file. `AdditionalProvider` unions and deduplicates all sources before retention reconciliation; the complete root list stamps freshness. Database-backed providers override `source_fingerprint` for virtual session paths. Library callers can use `Scriber::with_sources`.
 - **The index is retentive, not a cache.** A session whose source file is archived or deleted is soft-deleted (`present_on_disk=0`, `archived_at` stamped) and RETAINED with its derived rows + FTS. The ONLY destructive path is `scriber sync --rebuild` (`force_rebuild`). Per-provider sync scoping (`WHERE provider = ?`) is mandatory so one provider's sync never archives another's rows.
 - **Index staleness window = 300 s** (`STALE_SECS`), tracked per provider (`last_sync:<id>` / `sessions_root:<id>` meta keys). `scriber sync` forces sync; `scriber sync --rebuild` wipes and rebuilds; `scriber sync --status` is strictly read-only.

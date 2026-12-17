@@ -28,3 +28,23 @@ fn main() -> anyhow::Result<()> {
 
 Use `scriber::api` for the supported facade. `scriber::index::IndexStore`
 remains public for callers that need lower-level query control.
+
+## Cache write coverage
+
+Reports such as `Scriber::cost_summary` keep the numeric `cache_creation_tokens`
+total. The adjacent `cache_write_coverage` field is also available in CLI JSON.
+
+- `reported` counts selected usage samples with a nonnegative integer write
+  counter, including explicit zero.
+- `unreported` counts samples without a valid counter. Providers with only
+  model totals contribute one sample per token-bearing model row.
+- `unknown` counts legacy index rows whose original samples are unavailable
+  or have yet to be checked.
+
+Display a confirmed zero only when the total is zero, `reported > 0`,
+`unreported == 0`, and `unknown == 0`. With mixed coverage the numeric total is
+a subtotal. All three counts at zero means there are no usage samples.
+
+Run `scriber sync` to backfill compatible legacy rows from available transcripts.
+Repeat runs skip completed rows. Unavailable sources stay in the index with
+unknown coverage. Avoid `sync --rebuild`, which discards retained history.

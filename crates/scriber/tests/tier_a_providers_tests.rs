@@ -137,6 +137,9 @@ fn antigravity_provider_discovers_and_indexes() {
             },
         )
         .unwrap();
+    assert_eq!(cost.cache_write_coverage.reported, 0);
+    assert_eq!(cost.cache_write_coverage.unreported, 1);
+    assert_eq!(cost.cache_creation_tokens, 0);
     // gemini-4-neon-high should price via effort-suffix stripping ($3/MTok in, $15/MTok out, $0.15/MTok cache read)
     assert!(
         cost.cost_usd > 0.5,
@@ -446,6 +449,17 @@ fn droid_provider_discovers_and_indexes() {
     assert_eq!(rec.usage.input_tokens, 2000);
     assert!(rec.tool_names.contains(&"Edit".to_string()));
 
+    let placeholders = fs::read_to_string(sess_dir.join("droid-1.jsonl"))
+        .unwrap()
+        .replace(
+            r#""input_tokens":2000,"output_tokens":400"#,
+            r#""cache_creation_input_tokens":0"#,
+        );
+    fs::write(sess_dir.join("droid-1.jsonl"), placeholders).unwrap();
+    let fallback = p.parse(&files[0]).unwrap();
+    assert_eq!(fallback.usage.input_tokens, 2000);
+    assert_eq!(fallback.cache_write_coverage.reported, 0);
+    assert_eq!(fallback.cache_write_coverage.unreported, 1);
     let _ = sync_and_assert(Provider::Droid(p), "droid", "hyperdrive");
 }
 

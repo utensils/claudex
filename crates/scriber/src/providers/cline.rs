@@ -313,7 +313,12 @@ fn usage(record: &mut ProviderRecord, model: &str, v: &Value, sdk: bool) {
     stats.usage.input_tokens += v[fields[0]].as_u64().unwrap_or(0);
     stats.usage.output_tokens += v[fields[1]].as_u64().unwrap_or(0);
     stats.usage.cache_read_tokens += v[fields[2]].as_u64().unwrap_or(0);
-    stats.usage.cache_creation_tokens += v[fields[3]].as_u64().unwrap_or(0);
+    let writes = v[fields[3]].as_u64();
+    if fields.iter().any(|field| v[*field].as_u64().is_some()) {
+        stats.cache_write_coverage.observe(writes);
+        record.cache_write_coverage.observe(writes);
+    }
+    stats.usage.cache_creation_tokens += writes.unwrap_or(0);
     if let Some(cost) = v["cost"].as_f64().filter(|c| c.is_finite() && *c >= 0.0) {
         stats.embedded_cost = Some(stats.embedded_cost.unwrap_or(0.0) + cost);
         record.embedded_cost = Some(record.embedded_cost.unwrap_or(0.0) + cost);
@@ -565,19 +570,35 @@ fn parse_legacy(file: &DiscoveredFile) -> Result<ProviderRecord> {
                 .or_default()
                 .assistant_message_count += 1;
         }
-        let before_tokens = record.usage.total_tokens();
-        let before_cost = record.embedded_cost;
         usage(&mut record, &model, &value, false);
-        let has_nonzero = record.usage.total_tokens() > before_tokens
-            || record.embedded_cost != before_cost
-            || value["tokensIn"].as_u64().unwrap_or(0) > 0
-            || value["tokensOut"].as_u64().unwrap_or(0) > 0
-            || value["cost"].as_f64().unwrap_or(0.0) > 0.0;
-        if has_nonzero {
-            saw_usage = true;
-        }
+        let tokens = &record.model_usage[&model].usage;
+        saw_usage |=
+            tokens.input_tokens > 0 || tokens.output_tokens > 0 || record.embedded_cost.is_some();
     }
-    if !saw_usage && history.is_object() {
+    // Legacy UI records may carry only cache counters. Prefer complete
+    // history totals in that case, without adding the two streams together.
+    let has_history_usage = [
+        "tokensIn",
+        "tokensOut",
+        "cacheReads",
+        "cacheWrites",
+        "totalCost",
+    ]
+    .iter()
+    .any(|field| history[*field].is_number());
+    let richer_history = ["tokensIn", "tokensOut", "totalCost"]
+        .iter()
+        .any(|field| history[*field].as_f64().is_some_and(|n| n > 0.0));
+    let ui_has_tokens = record
+        .model_usage
+        .values()
+        .any(|stats| stats.usage.total_tokens() > 0);
+    if !saw_usage && has_history_usage && (!ui_has_tokens || richer_history) {
+        record.cache_write_coverage = Default::default();
+        for stats in record.model_usage.values_mut() {
+            stats.usage = Default::default();
+            stats.cache_write_coverage = Default::default();
+        }
         let model = legacy_model(&metadata, &history, i64::MAX);
         record.model = Some(model.clone());
         let mut totals = history.clone();

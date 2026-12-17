@@ -297,7 +297,12 @@ fn accumulate_assistant(
     stats.usage.input_tokens += usage["input"].as_u64().unwrap_or(0);
     stats.usage.output_tokens += usage["output"].as_u64().unwrap_or(0);
     stats.usage.cache_read_tokens += usage["cacheRead"].as_u64().unwrap_or(0);
-    stats.usage.cache_creation_tokens += usage["cacheWrite"].as_u64().unwrap_or(0);
+    let writes = usage["cacheWrite"].as_u64();
+    if usage.is_object() {
+        stats.cache_write_coverage.observe(writes);
+        entry.cache_write_coverage.observe(writes);
+    }
+    stats.usage.cache_creation_tokens += writes.unwrap_or(0);
     stats.assistant_message_count += 1;
 
     if let Some(cost) = usage["cost"]["total"].as_f64() {

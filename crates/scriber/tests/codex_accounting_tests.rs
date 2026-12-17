@@ -356,3 +356,136 @@ fn stale_archive_import_keeps_larger_retained_snapshot() {
         1900
     );
 }
+
+#[test]
+fn cache_write_coverage_follows_selected_usage_and_numeric_replay_identity() {
+    use scriber::types::CacheWriteCoverage;
+    use serde_json::json;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("sessions");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("rollout-2026-05-27T00-00-00-{ROOT}.jsonl"));
+    let event = |n: i64, last: serde_json::Value| {
+        json!({
+            "type":"event_msg","timestamp":"2026-05-27T00:00:01Z",
+            "payload":{"type":"token_count","info":{
+                "total_token_usage":{"input_tokens":n,"cache_write_input_tokens":90},
+                "last_token_usage":last
+            }}
+        })
+    };
+    let rows = [
+        json!({"type":"session_meta","payload":{"id":ROOT,"cwd":"/repo"}}),
+        json!({"type":"token_usage_record","payload":{"model":"gpt-6.3-astra","usage":{"input_tokens":999,"cache_write_input_tokens":888}}}),
+        event(100, json!({"input_tokens":100,"cached_input_tokens":30})),
+        event(
+            100,
+            json!({"input_tokens":100,"cached_input_tokens":30,"cache_write_input_tokens":0}),
+        ),
+        event(100, json!({"input_tokens":100,"cached_input_tokens":30})),
+        event(
+            200,
+            json!({"input_tokens":100,"input_tokens_details":{"cache_write_tokens":50}}),
+        ),
+        event(
+            300,
+            json!({"input_tokens":100,"cache_write_input_tokens":null}),
+        ),
+        event(
+            400,
+            json!({"input_tokens":100,"cache_write_input_tokens":"0"}),
+        ),
+        event(
+            500,
+            json!({"input_tokens":100,"cache_write_input_tokens":20}),
+        ),
+    ];
+    fs::write(
+        &path,
+        rows.iter().map(|r| format!("{r}\n")).collect::<String>(),
+    )
+    .unwrap();
+    let db = tmp.path().join("index.db");
+    let mut idx = IndexStore::open_at(&db).unwrap();
+    idx.sync_now(&[Provider::Codex(CodexProvider::at(tmp.path().to_owned()))])
+        .unwrap();
+    drop(idx);
+
+    let idx = IndexStore::open_at(&db).unwrap();
+    let f = ResolvedFilter::default();
+    let cost = idx.query_cost_summary(None, &f).unwrap();
+    let coverage = CacheWriteCoverage {
+        reported: 2,
+        unreported: 3,
+        unknown: 0,
+    };
+    assert_eq!(cost.cache_write_coverage, coverage);
+    assert_eq!(
+        (
+            cost.input_tokens,
+            cost.cache_read_tokens,
+            cost.cache_creation_tokens
+        ),
+        (450, 30, 20)
+    );
+    assert_eq!(
+        idx.query_summary(&f).unwrap().cache_write_coverage,
+        coverage
+    );
+    assert_eq!(
+        idx.query_cost_by_provider(None, &f).unwrap()[0].cache_write_coverage,
+        coverage
+    );
+    assert_eq!(
+        idx.query_cost_by_project(None, &f, 10).unwrap()[0].cache_write_coverage,
+        coverage
+    );
+    assert_eq!(
+        idx.query_cost_per_session(None, &f, 10).unwrap()[0].cache_write_coverage,
+        coverage
+    );
+    assert_eq!(
+        idx.query_projects(None, &f, 10).unwrap()[0].cache_write_coverage,
+        coverage
+    );
+    assert_eq!(
+        idx.query_model_usage(None, &f).unwrap()[0].cache_write_coverage,
+        coverage
+    );
+    assert_eq!(
+        idx.query_timeline(&f, false, 10).unwrap()[0].cache_write_coverage,
+        coverage
+    );
+    let detail = idx
+        .query_session_detail(&path.to_string_lossy())
+        .unwrap()
+        .unwrap();
+    assert_eq!(detail.cache_write_coverage, coverage);
+    assert_eq!(detail.model_usage[0].cache_write_coverage, coverage);
+
+    let mut dest = IndexStore::open_at(&tmp.path().join("dest.db")).unwrap();
+    dest.merge_from(&db).unwrap();
+    assert_eq!(
+        dest.query_cost_summary(None, &f)
+            .unwrap()
+            .cache_write_coverage,
+        coverage
+    );
+
+    // In a legacy rollout the write tokens may still be in gross input.
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "UPDATE token_usage SET cache_write_reported=NULL,
+        cache_write_unreported=NULL, input_tokens=470, cache_creation_tokens=0, cost_usd=0;",
+    )
+    .unwrap();
+    let mut idx = idx;
+    let providers = [Provider::Codex(CodexProvider::at(tmp.path().to_owned()))];
+    assert_eq!(idx.sync_now(&providers).unwrap(), 1);
+    assert_eq!(idx.sync_now(&providers).unwrap(), 0);
+    let repaired = idx.query_cost_summary(None, &f).unwrap();
+    assert_eq!(repaired.cache_write_coverage, coverage);
+    assert_eq!(repaired.input_tokens, 450);
+    assert_eq!(repaired.cache_creation_tokens, 20);
+    assert_eq!(repaired.cost_usd, cost.cost_usd);
+}

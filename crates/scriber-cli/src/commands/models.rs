@@ -23,6 +23,7 @@ pub fn run(project: Option<&str>, limit: usize, json: bool, filter: &ResolvedFil
                     "input_tokens": r.input_tokens,
                     "output_tokens": r.output_tokens,
                     "cache_creation_tokens": r.cache_creation_tokens,
+                    "cache_write_coverage": r.cache_write_coverage,
                     "cache_read_tokens": r.cache_read_tokens,
                     "avg_cost_per_session_usd": r.avg_cost_per_session_usd,
                     "avg_tokens_per_session": r.avg_tokens_per_session,
