@@ -1444,3 +1444,85 @@ fn concurrent_open_at_upgrades_delete_mode_db_to_wal_without_busy() {
         .unwrap();
     assert_eq!(mode.to_ascii_lowercase(), "wal");
 }
+
+#[test]
+fn cache_write_backfill_repairs_matching_usage_once_and_retains_unknowns() {
+    use scriber::types::CacheWriteCoverage;
+    let tmp = TempDir::new().unwrap();
+    let projects = tmp.path().join("projects");
+    let db = tmp.path().join("index.db");
+    let providers = claude_providers(projects.clone());
+    let mut idx = IndexStore::open_at(&db).unwrap();
+    for (name, writes) in [
+        ("positive", ",\"cache_creation_input_tokens\":10"),
+        ("zero", ",\"cache_creation_input_tokens\":0"),
+        ("absent", ""),
+        ("offdisk", ""),
+        ("richer", ""),
+        ("provider", ",\"cache_creation_input_tokens\":10"),
+    ] {
+        write_session(
+            &projects,
+            "-tmp-demo",
+            name,
+            &[&format!(
+                r#"{{"type":"assistant","sessionId":"{name}","message":{{"model":"claude-sonnet-4-6","usage":{{"input_tokens":100,"speed":"fast"{writes}}},"content":[{{"type":"text","text":"sample"}}]}}}}"#
+            )],
+        );
+    }
+    assert_eq!(idx.sync_now(&providers).unwrap(), 6);
+    let original = idx.query_cost_summary(None, &all()).unwrap();
+    drop(idx);
+    fs::remove_file(projects.join("-tmp-demo/offdisk.jsonl")).unwrap();
+    let conn = Connection::open(&db).unwrap();
+    // Recreate v10, including a lost write counter and a richer retained copy.
+    conn.execute_batch("ALTER TABLE token_usage DROP COLUMN cache_write_reported;
+        ALTER TABLE token_usage DROP COLUMN cache_write_unreported;
+        UPDATE meta SET value='10' WHERE key='schema_version';
+        UPDATE token_usage SET cost_source='provider',cost_usd=42 WHERE session_id IN (SELECT id FROM sessions WHERE session_id='provider');
+        UPDATE token_usage SET cache_creation_tokens=0, fast_usage=NULL, cost_usd=CASE WHEN cost_source='provider' THEN cost_usd ELSE 0 END WHERE cache_creation_tokens>0;
+        UPDATE token_usage SET input_tokens=500 WHERE session_id IN (SELECT id FROM sessions WHERE session_id='richer');
+        CREATE TRIGGER protect_messages BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'unexpected message rewrite'); END;").unwrap();
+    let mut dest = IndexStore::open_at(&tmp.path().join("legacy-merge.db")).unwrap();
+    dest.merge_from(&db).unwrap();
+    assert_eq!(
+        dest.query_cost_summary(None, &all())
+            .unwrap()
+            .cache_write_coverage
+            .unknown,
+        6
+    );
+    let mut idx = IndexStore::open_at(&db).unwrap();
+    assert_eq!(
+        idx.query_cost_summary(None, &all())
+            .unwrap()
+            .cache_write_coverage
+            .unknown,
+        6
+    );
+    assert_eq!(idx.sync_now(&providers).unwrap(), 4);
+    assert_eq!(idx.sync_now(&providers).unwrap(), 0);
+    let cost = idx.query_cost_summary(None, &all()).unwrap();
+    assert_eq!(
+        cost.cache_write_coverage,
+        CacheWriteCoverage {
+            reported: 3,
+            unreported: 1,
+            unknown: 2
+        }
+    );
+    assert_eq!(cost.input_tokens, 1000);
+    assert_eq!(cost.cache_creation_tokens, 20);
+    assert_eq!(cost.session_count, 6);
+    let provider_cost: f64 = conn
+        .query_row(
+            "SELECT cost_usd FROM token_usage WHERE cost_source='provider'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(provider_cost, 42.0);
+    let recovered: f64 = conn.query_row("SELECT cost_usd FROM token_usage WHERE cache_creation_tokens=10 AND fast_usage IS NOT NULL AND cost_source='computed'",[],|r|r.get(0)).unwrap();
+    assert!(recovered > 0.0);
+    assert!((cost.cost_usd - (original.cost_usd - recovered + provider_cost)).abs() < 1e-9);
+}

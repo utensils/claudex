@@ -111,6 +111,7 @@ pub struct ProviderRecord {
     pub message_count: usize,
     pub model: Option<String>,
     pub usage: TokenUsage,
+    pub cache_write_coverage: crate::types::CacheWriteCoverage,
     pub model_usage: BTreeMap<String, ModelSessionStats>,
     pub tool_names: Vec<String>,
     pub messages: Vec<MessageForFts>,

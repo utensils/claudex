@@ -267,15 +267,16 @@ impl SessionProvider for ZedProvider {
             let inp = usage_obj["input_tokens"].as_u64().unwrap_or(0);
             let out = usage_obj["output_tokens"].as_u64().unwrap_or(0);
             let cr = usage_obj["cache_read_input_tokens"].as_u64().unwrap_or(0);
-            let cw = usage_obj["cache_creation_input_tokens"]
-                .as_u64()
-                .unwrap_or(0);
+            let writes = usage_obj["cache_creation_input_tokens"].as_u64();
+            let cw = writes.unwrap_or(0);
             entry.usage.input_tokens += inp;
             entry.usage.output_tokens += out;
             entry.usage.cache_read_tokens += cr;
             entry.usage.cache_creation_tokens += cw;
             let mkey = entry.model.clone().unwrap_or_else(|| "unknown".to_string());
             let st = entry.model_usage.entry(mkey).or_default();
+            entry.cache_write_coverage.observe(writes);
+            st.cache_write_coverage.observe(writes);
             st.usage.add(&entry.usage);
         }
 

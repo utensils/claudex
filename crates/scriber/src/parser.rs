@@ -12,6 +12,7 @@ use crate::types::TokenUsage;
 #[derive(Debug, Clone, Default)]
 pub struct ModelSessionStats {
     pub usage: TokenUsage,
+    pub cache_write_coverage: crate::types::CacheWriteCoverage,
     /// Subset explicitly recorded as speed="fast"; preserved for repricing.
     pub fast_usage: TokenUsage,
     pub assistant_message_count: u64,
@@ -46,6 +47,7 @@ pub struct SessionStats {
     pub total_duration_ms: u64,
     pub model: Option<String>,
     pub usage: TokenUsage,
+    pub cache_write_coverage: crate::types::CacheWriteCoverage,
     pub tool_names: Vec<String>,
     pub model_usage: BTreeMap<String, ModelSessionStats>,
     // Extended metric fields
@@ -113,6 +115,7 @@ impl SessionStats {
         self.total_duration_ms += other.total_duration_ms;
         self.thinking_block_count += other.thinking_block_count;
         self.usage.add(&other.usage);
+        self.cache_write_coverage.add(other.cache_write_coverage);
 
         self.first_timestamp = match (self.first_timestamp, other.first_timestamp) {
             (Some(a), Some(b)) => Some(a.min(b)),
@@ -144,6 +147,7 @@ impl SessionStats {
         for (model, stats) in other.model_usage {
             let entry = self.model_usage.entry(model).or_default();
             entry.usage.add(&stats.usage);
+            entry.cache_write_coverage.add(stats.cache_write_coverage);
             entry.assistant_message_count += stats.assistant_message_count;
             entry.inference_geos.extend(stats.inference_geos);
             entry.service_tiers.extend(stats.service_tiers);
@@ -167,6 +171,7 @@ pub fn parse_session(path: &Path) -> Result<SessionStats> {
         message_count: record.message_count,
         model: record.model,
         usage: record.usage,
+        cache_write_coverage: record.cache_write_coverage,
         model_usage: record.model_usage,
         tool_names: record.tool_names,
         turn_durations: record.turn_durations,

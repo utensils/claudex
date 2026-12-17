@@ -3,6 +3,40 @@ use std::sync::{LazyLock, RwLock};
 
 use chrono::{DateTime, Utc};
 
+/// Coverage of the cache creation counter, independent of token volume.
+/// Reported and unreported count selected usage samples (including numeric
+/// zero). Legacy rows lack sample counts, so unknown counts stored rows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct CacheWriteCoverage {
+    pub reported: i64,
+    pub unreported: i64,
+    pub unknown: i64,
+}
+
+impl CacheWriteCoverage {
+    pub fn add(&mut self, other: Self) {
+        self.reported += other.reported;
+        self.unreported += other.unreported;
+        self.unknown += other.unknown;
+    }
+
+    pub(crate) fn observe(&mut self, writes: Option<u64>) {
+        if writes.is_some() {
+            self.reported += 1;
+        } else {
+            self.unreported += 1;
+        }
+    }
+
+    /// Providers without a write field can still supply token totals.
+    pub(crate) fn for_usage(mut self, usage: &TokenUsage) -> Self {
+        if self == Self::default() && usage.total_tokens() > 0 {
+            self.unreported = 1;
+        }
+        self
+    }
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct TokenUsage {
     pub input_tokens: u64,

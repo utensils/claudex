@@ -383,15 +383,15 @@ fn parse_jsonl(file: &DiscoveredFile) -> Result<ProviderRecord> {
         if let Some(usage) = record.get("usage") {
             let inp = usage["input_tokens"].as_u64().unwrap_or(0);
             let out = usage["output_tokens"].as_u64().unwrap_or(0);
-            let cw = usage["cache_creation_input_tokens"]
+            let writes = usage["cache_creation_input_tokens"]
                 .as_u64()
-                .or_else(|| usage["cache_write_tokens"].as_u64())
-                .unwrap_or(0);
+                .or_else(|| usage["cache_write_tokens"].as_u64());
+            let cw = writes.unwrap_or(0);
             let cr = usage["cache_read_input_tokens"]
                 .as_u64()
                 .or_else(|| usage["cache_read_tokens"].as_u64())
                 .unwrap_or(0);
-            if inp > 0 || out > 0 || cw > 0 || cr > 0 {
+            if inp > 0 || out > 0 || writes.is_some() || cr > 0 {
                 entry.usage.input_tokens += inp;
                 entry.usage.output_tokens += out;
                 entry.usage.cache_creation_tokens += cw;
@@ -404,6 +404,8 @@ fn parse_jsonl(file: &DiscoveredFile) -> Result<ProviderRecord> {
                 let st = entry.model_usage.entry(mkey).or_default();
                 st.usage.input_tokens += inp;
                 st.usage.output_tokens += out;
+                entry.cache_write_coverage.observe(writes);
+                st.cache_write_coverage.observe(writes);
                 st.usage.cache_creation_tokens += cw;
                 st.usage.cache_read_tokens += cr;
                 st.assistant_message_count += 1;

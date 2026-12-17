@@ -71,6 +71,7 @@ fn run_indexed(json: bool, canonical: bool, plan: Plan, filter: &ResolvedFilter)
             "total_input_tokens": data.total_input_tokens,
             "total_output_tokens": data.total_output_tokens,
             "total_cache_creation_tokens": data.total_cache_creation,
+            "cache_write_coverage": data.cache_write_coverage,
             "total_cache_read_tokens": data.total_cache_read,
             "total_tokens": data.total_input_tokens + data.total_output_tokens
                             + data.total_cache_creation + data.total_cache_read,
@@ -273,6 +274,7 @@ fn run_from_files(json: bool, canonical: bool, plan: Plan, filter: &ResolvedFilt
     let mut total_cost = 0.0f64;
     let mut week_cost = 0.0f64;
     let mut total_usage = TokenUsage::default();
+    let mut cache_write_coverage = scriber::types::CacheWriteCoverage::default();
     let mut project_counts: HashMap<String, usize> = HashMap::new();
     let mut tool_counts: HashMap<String, u64> = HashMap::new();
     let mut stop_reason_counts: HashMap<String, u64> = HashMap::new();
@@ -306,6 +308,7 @@ fn run_from_files(json: bool, canonical: bool, plan: Plan, filter: &ResolvedFilt
         let session_cost = stats.cost_usd();
         total_cost += session_cost;
         total_usage.add(&stats.usage);
+        cache_write_coverage.add(stats.cache_write_coverage);
         thinking_block_count += stats.thinking_block_count;
         total_turn_duration_ms += stats
             .turn_durations
@@ -434,6 +437,7 @@ fn run_from_files(json: bool, canonical: bool, plan: Plan, filter: &ResolvedFilt
             "total_input_tokens": total_usage.input_tokens,
             "total_output_tokens": total_usage.output_tokens,
             "total_cache_creation_tokens": total_usage.cache_creation_tokens,
+            "cache_write_coverage": cache_write_coverage,
             "total_cache_read_tokens": total_usage.cache_read_tokens,
             "total_tokens": total_usage.total_tokens(),
             "thinking_block_count": thinking_block_count,

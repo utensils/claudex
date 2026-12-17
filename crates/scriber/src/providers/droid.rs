@@ -144,15 +144,15 @@ impl SessionProvider for DroidProvider {
                     .as_u64()
                     .or_else(|| usage["outputTokens"].as_u64())
                     .unwrap_or(0);
-                let cw = usage["cache_creation_input_tokens"]
+                let writes = usage["cache_creation_input_tokens"]
                     .as_u64()
-                    .or_else(|| usage["cacheWriteTokens"].as_u64())
-                    .unwrap_or(0);
+                    .or_else(|| usage["cacheWriteTokens"].as_u64());
+                let cw = writes.unwrap_or(0);
                 let cr = usage["cache_read_input_tokens"]
                     .as_u64()
                     .or_else(|| usage["cacheReadTokens"].as_u64())
                     .unwrap_or(0);
-                if inp > 0 || out > 0 || cw > 0 || cr > 0 {
+                if inp > 0 || out > 0 || writes.is_some() || cr > 0 {
                     entry.usage.input_tokens += inp;
                     entry.usage.output_tokens += out;
                     entry.usage.cache_creation_tokens += cw;
@@ -166,6 +166,8 @@ impl SessionProvider for DroidProvider {
                     let st = entry.model_usage.entry(mkey).or_default();
                     st.usage.input_tokens += inp;
                     st.usage.output_tokens += out;
+                    entry.cache_write_coverage.observe(writes);
+                    st.cache_write_coverage.observe(writes);
                     st.usage.cache_creation_tokens += cw;
                     st.usage.cache_read_tokens += cr;
                     st.assistant_message_count += 1;
@@ -211,14 +213,22 @@ impl SessionProvider for DroidProvider {
             let inp = tu["inputTokens"].as_u64().unwrap_or(0);
             let out = tu["outputTokens"].as_u64().unwrap_or(0);
             let cr = tu["cacheReadTokens"].as_u64().unwrap_or(0);
-            let cw = tu["cacheCreationTokens"].as_u64().unwrap_or(0);
-            if inp > 0 || out > 0 || cr > 0 || cw > 0 {
+            let writes = tu["cacheCreationTokens"].as_u64();
+            let cw = writes.unwrap_or(0);
+            if inp > 0 || out > 0 || cr > 0 || writes.is_some() {
+                // Only the selected settings totals contribute coverage.
+                entry.cache_write_coverage = Default::default();
+                for stats in entry.model_usage.values_mut() {
+                    stats.cache_write_coverage = Default::default();
+                }
                 entry.usage.input_tokens = inp;
                 entry.usage.output_tokens = out;
                 entry.usage.cache_read_tokens = cr;
                 entry.usage.cache_creation_tokens = cw;
                 let mkey = entry.model.clone().unwrap_or_else(|| "unknown".to_string());
                 let st = entry.model_usage.entry(mkey).or_default();
+                entry.cache_write_coverage.observe(writes);
+                st.cache_write_coverage.observe(writes);
                 st.usage.add(&entry.usage);
             }
         }

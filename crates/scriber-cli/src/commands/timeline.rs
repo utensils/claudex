@@ -22,6 +22,7 @@ pub fn run(weekly: bool, limit: usize, json: bool, filter: &ResolvedFilter) -> R
                     "input_tokens": r.input_tokens,
                     "output_tokens": r.output_tokens,
                     "cache_creation_tokens": r.cache_creation_tokens,
+                    "cache_write_coverage": r.cache_write_coverage,
                     "cache_read_tokens": r.cache_read_tokens,
                     "tool_calls": r.tool_calls,
                     "pr_count": r.pr_count,

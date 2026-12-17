@@ -369,7 +369,12 @@ fn accumulate(
         stats.usage.output_tokens += msg["tokens"]["output"].as_u64().unwrap_or(0)
             + msg["tokens"]["reasoning"].as_u64().unwrap_or(0);
         stats.usage.cache_read_tokens += msg["tokens"]["cache"]["read"].as_u64().unwrap_or(0);
-        stats.usage.cache_creation_tokens += msg["tokens"]["cache"]["write"].as_u64().unwrap_or(0);
+        let writes = msg["tokens"]["cache"]["write"].as_u64();
+        if msg["tokens"].is_object() {
+            stats.cache_write_coverage.observe(writes);
+            record.cache_write_coverage.observe(writes);
+        }
+        stats.usage.cache_creation_tokens += writes.unwrap_or(0);
         if let Some(cost) = msg["cost"].as_f64().filter(|c| c.is_finite() && *c >= 0.0) {
             stats.embedded_cost = Some(stats.embedded_cost.unwrap_or(0.0) + cost);
             record.embedded_cost = Some(record.embedded_cost.unwrap_or(0.0) + cost);

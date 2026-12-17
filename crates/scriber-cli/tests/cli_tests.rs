@@ -417,6 +417,11 @@ fn astra_6_3_codex_rollout_cost_family_and_drilldown() {
     let model_row = rows.as_array().unwrap().first().unwrap();
     assert_eq!(model_row["model"].as_str(), Some("gpt-6.3-astra"));
     assert_eq!(model_row["model_family"].as_str(), Some("Astra"));
+    assert_eq!(model_row["cache_creation_tokens"], 0);
+    assert_eq!(
+        model_row["cache_write_coverage"],
+        serde_json::json!({"reported":1,"unreported":0,"unknown":0})
+    );
     assert_eq!(model_row["input_tokens"].as_u64(), Some(14_612));
     assert_eq!(model_row["cache_read_tokens"].as_u64(), Some(11_008));
     assert_eq!(model_row["output_tokens"].as_u64(), Some(5));
@@ -3951,5 +3956,31 @@ fn concurrent_cli_commands_sync_cleanly_without_unique_constraint_failure() {
             }
             _ => {}
         }
+    }
+}
+
+#[test]
+fn cache_write_late_zero_agrees_with_direct_claude_scan() {
+    let home = TempDir::new().unwrap();
+    let dir = home.path().join(".claude/projects/-tmp-test");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("sample.jsonl"),[
+        r#"{"type":"assistant","sessionId":"sample","message":{"id":"a","model":"claude-sonnet-4-6","usage":{"input_tokens":100}}}"#,
+        r#"{"type":"assistant","sessionId":"sample","message":{"id":"a","usage":{"input_tokens":100,"cache_creation_input_tokens":0}}}"#,
+        r#"{"type":"assistant","sessionId":"sample","message":{"id":"b","model":"claude-sonnet-4-6","usage":{"input_tokens":10}}}"#,
+    ].join("\n")).unwrap();
+    for args in [
+        vec!["stats", "--json"],
+        vec!["stats", "--no-index", "--json"],
+    ] {
+        let out = run(home.path(), &args);
+        assert!(out.status.success(), "{}", stderr_of(&out));
+        let summary = json_of(&out);
+        assert_eq!(summary["total_input_tokens"], 110);
+        assert_eq!(summary["total_cache_creation_tokens"], 0);
+        assert_eq!(
+            summary["cache_write_coverage"],
+            serde_json::json!({"reported":1,"unreported":1,"unknown":0})
+        );
     }
 }
