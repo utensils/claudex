@@ -1526,3 +1526,145 @@ fn cache_write_backfill_repairs_matching_usage_once_and_retains_unknowns() {
     assert!(recovered > 0.0);
     assert!((cost.cost_usd - (original.cost_usd - recovered + provider_cost)).abs() < 1e-9);
 }
+
+const LEGACY_BACKFILL_LINE: &str = r#"{"type":"assistant","sessionId":"legacy","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":100,"cache_creation_input_tokens":10},"content":[{"type":"text","text":"sample"}]}}"#;
+
+fn meta_value(conn: &Connection, key: &str) -> Option<String> {
+    conn.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+        .ok()
+}
+
+fn backfill_state(conn: &Connection) -> (Option<String>, Option<i64>, String) {
+    conn.query_row(
+        "SELECT s.cache_write_backfill_fp, t.cache_write_reported,
+                s.file_size || ':' || s.file_mtime
+         FROM sessions s JOIN token_usage t ON t.session_id = s.id
+         WHERE s.session_id = 'legacy'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .unwrap()
+}
+
+/// Build a Claude index, then rewind it to a v11 database holding a legacy
+/// row whose retained counters (inflated input) can never match a fresh parse.
+fn legacy_v11_unmatchable_index(tmp: &TempDir) -> (PathBuf, PathBuf, PathBuf) {
+    let projects = tmp.path().join("projects");
+    let db = tmp.path().join("index.db");
+    let transcript = write_session(&projects, "-tmp-demo", "legacy", &[LEGACY_BACKFILL_LINE]);
+    let mut idx = IndexStore::open_at(&db).unwrap();
+    assert_eq!(
+        idx.sync_now(&claude_providers(projects.clone())).unwrap(),
+        1
+    );
+    drop(idx);
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE sessions DROP COLUMN cache_write_backfill_fp;
+         UPDATE meta SET value='11' WHERE key='schema_version';
+         UPDATE token_usage SET cache_write_reported=NULL, cache_write_unreported=NULL,
+                                input_tokens=500;
+         CREATE TRIGGER protect_messages BEFORE DELETE ON messages
+             BEGIN SELECT RAISE(ABORT, 'unexpected message rewrite'); END;",
+    )
+    .unwrap();
+    (projects, db, transcript)
+}
+
+#[test]
+fn v11_database_migrates_in_place_to_v12_without_rebuild() {
+    let tmp = TempDir::new().unwrap();
+    let (_projects, db, _transcript) = legacy_v11_unmatchable_index(&tmp);
+    let conn = Connection::open(&db).unwrap();
+    let indexed_at: i64 = conn
+        .query_row("SELECT indexed_at FROM sessions", [], |r| r.get(0))
+        .unwrap();
+    let messages_before: i64 = conn
+        .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))
+        .unwrap();
+    assert!(messages_before > 0);
+    assert!(IndexStore::needs_upgrade_at(&db));
+
+    // The protect_messages trigger aborts if migration rewrites any message.
+    drop(IndexStore::open_at(&db).unwrap());
+
+    assert_eq!(meta_value(&conn, "schema_version").as_deref(), Some("12"));
+    let (fp, reported, _) = backfill_state(&conn);
+    assert_eq!(fp, None, "migrated rows start with no backfill attempt");
+    assert_eq!(reported, None, "unknown coverage must stay NULL");
+    let (indexed_at_after, messages_after): (i64, i64) = conn
+        .query_row(
+            "SELECT (SELECT indexed_at FROM sessions), (SELECT COUNT(*) FROM messages)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(indexed_at_after, indexed_at, "no reparse during migration");
+    assert_eq!(messages_after, messages_before);
+    assert!(!IndexStore::needs_upgrade_at(&db));
+}
+
+#[test]
+fn unmatchable_legacy_backfill_is_attempted_once_per_file_fingerprint() {
+    let tmp = TempDir::new().unwrap();
+    let (projects, db, _transcript) = legacy_v11_unmatchable_index(&tmp);
+    let providers = claude_providers(projects);
+    let mut idx = IndexStore::open_at(&db).unwrap();
+    let conn = Connection::open(&db).unwrap();
+
+    // First sync attempts the backfill once. Nothing matches, so coverage
+    // stays unknown but the attempt is stamped with the file fingerprint.
+    assert_eq!(idx.sync_now(&providers).unwrap(), 0);
+    let (fp, reported, file_fp) = backfill_state(&conn);
+    assert_eq!(reported, None);
+    assert_eq!(fp.as_deref(), Some(file_fp.as_str()));
+
+    // Make the retained row matchable. A re-parse would repair it, so staying
+    // NULL across sync_now and a stale ensure_fresh proves the file was skipped.
+    conn.execute("UPDATE token_usage SET input_tokens = 100", [])
+        .unwrap();
+    assert_eq!(idx.sync_now(&providers).unwrap(), 0);
+    idx.meta_set_value("last_sync:claude", "0").unwrap();
+    idx.ensure_fresh(&providers).unwrap();
+    let (fp_after, reported, _) = backfill_state(&conn);
+    assert_eq!(
+        reported, None,
+        "unchanged fingerprint must not be re-parsed"
+    );
+    assert_eq!(fp_after, fp);
+
+    // A different recorded fingerprint means this (size, mtime) was not yet
+    // attempted, so the backfill runs again and repairs the matchable row.
+    conn.execute("UPDATE sessions SET cache_write_backfill_fp = 'stale'", [])
+        .unwrap();
+    assert_eq!(idx.sync_now(&providers).unwrap(), 1);
+    let (fp_repaired, reported, file_fp) = backfill_state(&conn);
+    assert_eq!(reported, Some(1));
+    assert_eq!(fp_repaired.as_deref(), Some(file_fp.as_str()));
+    assert_eq!(idx.sync_now(&providers).unwrap(), 0);
+}
+
+#[test]
+fn changed_legacy_transcript_is_reindexed_and_clears_backfill_stamp() {
+    let tmp = TempDir::new().unwrap();
+    let (projects, db, transcript) = legacy_v11_unmatchable_index(&tmp);
+    let providers = claude_providers(projects);
+    let mut idx = IndexStore::open_at(&db).unwrap();
+    let conn = Connection::open(&db).unwrap();
+    conn.execute("DROP TRIGGER protect_messages", []).unwrap();
+
+    assert_eq!(idx.sync_now(&providers).unwrap(), 0);
+    let (fp, reported, _) = backfill_state(&conn);
+    assert!(fp.is_some());
+    assert_eq!(reported, None);
+
+    // Growing the transcript changes size/mtime: normal re-indexing resumes,
+    // replaces the legacy usage with reported coverage and resets the stamp.
+    write_jsonl(&transcript, &[LEGACY_BACKFILL_LINE, LEGACY_BACKFILL_LINE]);
+    assert_eq!(idx.sync_now(&providers).unwrap(), 1);
+    let (fp, reported, file_fp) = backfill_state(&conn);
+    assert_eq!(fp, None);
+    assert_eq!(reported, Some(2));
+    assert!(file_fp.starts_with(&format!("{}:", fs::metadata(&transcript).unwrap().len())));
+    assert_eq!(idx.sync_now(&providers).unwrap(), 0);
+}

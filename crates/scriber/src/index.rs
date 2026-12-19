@@ -35,7 +35,7 @@ fn looks_like_session_id_prefix(selector: &str) -> bool {
 }
 
 const STALE_SECS: u64 = 300;
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 // Count legacy usage rows only, excluding the empty side of LEFT JOINs.
 const COVERAGE_SQL: &str = "SUM(t.cache_write_reported), SUM(t.cache_write_unreported),
@@ -1030,6 +1030,8 @@ struct KnownFile {
     mtime: i64,
     present: i64,
     needs_coverage: bool,
+    /// `size:mtime` fingerprint of the last cache-write backfill attempt.
+    backfill_fp: Option<String>,
     file_path: String,
 }
 
@@ -1226,7 +1228,8 @@ impl IndexStore {
                 source_key      TEXT,
                 raw_cwd         TEXT,
                 worktree_name   TEXT,
-                repo_remote     TEXT
+                repo_remote     TEXT,
+                cache_write_backfill_fp TEXT
             );
             CREATE INDEX IF NOT EXISTS idx_sessions_project   ON sessions(project_name);
             CREATE INDEX IF NOT EXISTS idx_sessions_timestamp ON sessions(first_timestamp DESC);
@@ -1643,6 +1646,11 @@ impl IndexStore {
         if from_ver < 11 {
             self.add_column_if_missing("token_usage", "cache_write_reported", "INTEGER")?;
             self.add_column_if_missing("token_usage", "cache_write_unreported", "INTEGER")?;
+        }
+        // v11 → v12: remember the (size, mtime) of the last cache-write backfill
+        // attempt so legacy rows that can never match are not re-parsed forever.
+        if from_ver < 12 {
+            self.add_column_if_missing("sessions", "cache_write_backfill_fp", "TEXT")?;
         }
         Ok(migrated_fts)
     }
@@ -2241,7 +2249,8 @@ impl IndexStore {
             let mut stmt = self.conn.prepare(
                 "SELECT file_path, id, file_size, file_mtime, present_on_disk, source_key,
                         EXISTS (SELECT 1 FROM token_usage t WHERE t.session_id = sessions.id
-                                AND t.cache_write_reported IS NULL)
+                                AND t.cache_write_reported IS NULL),
+                        cache_write_backfill_fp
                  FROM sessions WHERE provider = ? ORDER BY superseded_by IS NULL",
             )?;
             let rows = stmt.query_map(params![provider_id], |row| {
@@ -2254,6 +2263,7 @@ impl IndexStore {
                         mtime: row.get::<_, i64>(3)?,
                         present: row.get::<_, i64>(4)?,
                         needs_coverage: row.get(6)?,
+                        backfill_fp: row.get(7)?,
                         file_path,
                     },
                     row.get::<_, Option<String>>(5)?,
@@ -2285,6 +2295,7 @@ impl IndexStore {
             discovered: &'a crate::providers::DiscoveredFile,
             path_str: String,
             backfill_id: Option<i64>,
+            backfill_fp: Option<String>,
             size: i64,
             mtime: i64,
         }
@@ -2299,6 +2310,7 @@ impl IndexStore {
                 Err(_) => continue,
             };
             let mut backfill_id = None;
+            let mut backfill_fp = None;
             if let Some(k) = known.get(&path_str)
                 && k.size == size
                 && k.mtime == mtime
@@ -2307,13 +2319,19 @@ impl IndexStore {
                 if k.present == 0 {
                     unarchive_ids.push(k.id);
                 }
-                if !k.needs_coverage {
+                // Attempt each (size, mtime) at most once: legacy rows whose
+                // retained counters can never match a fresh parse stay NULL
+                // (unknown coverage) but must not be re-parsed on every sync.
+                let fp = format!("{size}:{mtime}");
+                if !k.needs_coverage || k.backfill_fp.as_deref() == Some(fp.as_str()) {
                     continue;
                 }
                 backfill_id = Some(k.id);
+                backfill_fp = Some(fp);
             }
             parse_tasks.push(ParseTask {
                 backfill_id,
+                backfill_fp,
                 discovered,
                 path_str,
                 size,
@@ -2463,6 +2481,10 @@ impl IndexStore {
                     if backfill_cache_writes(&tx, id, provider_id, &entry)? {
                         indexed_count += 1;
                     }
+                    tx.prepare_cached(
+                        "UPDATE sessions SET cache_write_backfill_fp = ?1 WHERE id = ?2",
+                    )?
+                    .execute(params![task.backfill_fp, id])?;
                     continue;
                 }
 
@@ -2576,7 +2598,8 @@ impl IndexStore {
                            parent_session_id = ?, first_timestamp = ?, last_timestamp = ?,
                            duration_ms = ?, message_count = ?, model = ?, indexed_at = ?,
                            provider = ?, present_on_disk = 1, archived_at = ?, last_seen = ?, extras = ?,
-                           source_key = ?, file_path = ?, raw_cwd = ?, worktree_name = ?, repo_remote = ?
+                           source_key = ?, file_path = ?, raw_cwd = ?, worktree_name = ?, repo_remote = ?,
+                           cache_write_backfill_fp = NULL
                        WHERE id = ?"#,
                 )?;
                     stmt.execute(params![
