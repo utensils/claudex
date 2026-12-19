@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Releases are managed by [release-plz](https://release-plz.dev/),
 which prepends each new version below from the Conventional Commits landed on `main`.
 
+## [0.18.3](https://github.com/utensils/scriber/compare/v0.18.2...v0.18.3) - 2026-12-19
+
+### Fixed
+
+- *(index)* stop re-parsing unchanged legacy transcripts after cache-write backfill ([#119](https://github.com/utensils/scriber/pull/119))
+
 ## [0.18.2](https://github.com/utensils/scriber/compare/v0.18.1...v0.18.2) - 2026-12-17
 
 ### Fixed
