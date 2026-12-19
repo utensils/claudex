@@ -300,7 +300,7 @@ scriber-cli::commands::<name>::run(&ResolvedFilter)  →  stdout (tables + palet
   reporting spans every provider whose root exists (`providers::enabled_default()`).
   Filtering happens at query time (`--provider`), never at sync time — the index
   always holds everything available.
-- **Schema v11 + zstd-compressed messages & contentless FTS5.** `messages` stores
+- **Schema v12 + zstd-compressed messages & contentless FTS5.** `messages` stores
   zstd-compressed blobs (`content_zstd`) paired with a contentless FTS5 table
   (`content='', contentless_delete=1`) and `AFTER DELETE` trigger; `sessions`
   stores `raw_cwd`, `worktree_name`, and `repo_remote`. `IndexStore::open_at`
